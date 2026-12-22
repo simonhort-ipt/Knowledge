@@ -12,6 +12,8 @@ for s in d["wiki"]:
     print("wiki:" + s["id"])
     for n in range(len(s["abschnitte"])):
         print(f"wiki:{s['id']}#{n}")
+for k in {m["kanal"] for m in d["chat"]}:
+    print("chat:kanal/" + k)
 for m in d["chat"]:
     print("chat:" + m["id"])
 for c in d["git"]:

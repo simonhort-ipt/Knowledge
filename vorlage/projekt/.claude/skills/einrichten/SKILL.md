@@ -10,7 +10,8 @@ Führe den Nutzer in einfacher Sprache. Sag vor jedem Schritt in einem Satz, was
 
 Rohdaten und altes Repo sind nur lesbar. An `rohdaten`, `freigabe` und `gesperrte_orte` in `team.json` änderst du nichts, nicht freigegebene Quellen öffnest du nicht.
 
-1. **Adapter.** Schreib je Quelle aus `freigabe` die Datei `netz/adapter/<quelle>.py` mit `def lies(ordner)`. Das Format steht in `.claude/agents/bauer.md`. Aus dem alten Repo (`altes_repo`) darfst du die Formate ablesen. Achte auf stabile IDs, `ort`, `eltern`, `schluessel`, beide Zeiten und Mailadressen.
+1. **Adapter.** Schreib je Quelle aus `freigabe` die Datei `netz/adapter/<quelle>.py` mit `def lies(ordner)`. Das Format steht in `.claude/agents/bauer.md`. Aus dem alten Repo (`altes_repo`) darfst du die Formate ablesen. Achte auf `"behaelter": True` bei Repos, Kanälen und Chats, auf stabile IDs, `ort`, `eltern`, `schluessel`, beide Zeiten und Mailadressen.
+   Mehrere Snapshots derselben Quelle: alle lesen, je ID den neuesten Stand nehmen, nichts verlieren, was in neueren Snapshots fehlt.
 2. **Bauen.** `python netz/netz.py baue`, dann `zustand`. Kein Datensatz darf wegen eines Adapterfehlers abgelehnt werden. Zeig dem Nutzer je Quelle Anzahl und Zeitraum und frag, ob das stimmen kann.
 3. **Zählskript.** Schreib `PRUEFSTAND/rohbestand.py`. Es liest die Rohdateien der freigegebenen Quellen direkt, ohne Code aus `netz/`, und gibt je Datensatz eine Zeile `quelle:id` aus. Trag in `team.json` ein: `"rohbestand_befehl": ["python", "../PROJEKT-pruefstand/rohbestand.py"]`.
 4. **Fragen.** Die Fragen des Nutzers liegen in `PRUEFSTAND/eingang/`. Schreib daraus `PRUEFSTAND/alle.jsonl`, eine Frage pro Zeile:

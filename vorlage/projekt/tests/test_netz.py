@@ -14,10 +14,11 @@ DATEN = {
         dict(id="jira:AB-12", klasse="massgeblich", art="ticket", titel="Zwölf", text="", ort="c", zeit="2026-01-03", verbindungen=[["AB-1", "blockiert"]]),
         dict(id="falsch", klasse="massgeblich", art="ticket", text="x", ort="d")],
     "chat": [
-        dict(id="chat:1", klasse="diskussion", art="nachricht", text="Siehe https://t.invalid/AB-1?x=2 und AB-99, nicht UTF-8", ort="e", zeit="2026-03-01T10:00:00+02:00", autor=A),
-        dict(id="chat:2", klasse="diskussion", art="nachricht", text="Pumpe geprüft", ort="f", zeit="2026-03-02", autor=B),
-        dict(id="chat:3", klasse="diskussion", art="nachricht", text="Pumpen ok", ort="g", zeit="2026-03-03", autor={"name": "Lang, Kim"}),
-        dict(id="chat:4", klasse="diskussion", art="nachricht", text="ok", ort="h", zeit="2026-03-04", autor={"name": "Süß, Udo"})]}
+        dict(id="chat:k", klasse="massgeblich", art="kanal", titel="Kanal", text="", ort="k", behaelter=True),
+        dict(id="chat:1", eltern="chat:k", klasse="diskussion", art="nachricht", text="Siehe https://t.invalid/AB-1?x=2 und AB-99, nicht UTF-8", ort="e", zeit="2026-03-01T10:00:00+02:00", autor=A),
+        dict(id="chat:2", eltern="chat:k", klasse="diskussion", art="nachricht", text="Pumpe geprüft", ort="f", zeit="2026-03-02", autor=B),
+        dict(id="chat:3", eltern="chat:k", klasse="diskussion", art="nachricht", text="Pumpen ok", ort="g", zeit="2026-03-03", autor={"name": "Lang, Kim"}),
+        dict(id="chat:4", eltern="chat:k", klasse="diskussion", art="nachricht", text="ok", ort="h", zeit="2026-03-04", autor={"name": "Süß, Udo"})]}
 
 
 class Netz(unittest.TestCase):
@@ -71,6 +72,14 @@ class Netz(unittest.TestCase):
     def test_gleicher_name_wird_nicht_vermischt(self):
         self.assertIn(("verfasst", "person:?kim lang"), self.kanten("chat:3"))
         self.assertIn(("verfasst", "person:udo@x.invalid"), self.kanten("chat:4"))
+
+    def test_verlauf_um_eine_nachricht(self):
+        t = self.ruf("oeffne", "chat:2", "--umfeld", "1")
+        self.assertTrue(t.index("chat:1") < t.index("chat:2") < t.index("chat:3"))
+        self.assertNotIn("chat:4", t)
+
+    def test_behaelter_zaehlt_nicht_als_verknuepfung(self):
+        self.assertIn("| chat | 4 | 1 | 0 | 3 | 0 |", self.ruf("zustand"))
 
     def test_vertragsbruch_wird_gezaehlt(self):
         self.assertEqual(self.db.execute("SELECT sum(anzahl) FROM abgelehnt").fetchone()[0], 1)

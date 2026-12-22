@@ -5,6 +5,7 @@
   suche TEXT [--stand]          Suchen, --stand bevorzugt Neues. Filter siehe unten
   zaehle [--gruppe FELD]        Exakt zählen
   oeffne ID [--teile] [--ab N]  Datensatz lesen, --teile mit allen Unterteilen
+  oeffne ID --umfeld N          Datensatz mit N Nachbarn davor und danach (Gesprächsverlauf)
   verbinde ID [--tiefe 1-3]     Verbindungen mit Begründung zeigen
   zustand                       Was ist verknüpft, was noch nicht?
   stichprobe [N]                Zufällige Verbindungen zum Nachprüfen
@@ -13,7 +14,7 @@
 Filter für suche und zaehle: --quelle --art --projekt --autor --von --bis --feld NAME=WERT --text
 Nur Python-Standardbibliothek. Kein Modellaufruf, nichts verlässt den Rechner.
 """
-import argparse, hashlib, importlib.util, json, math, os, random, re, sqlite3, sys, time, unicodedata
+import argparse, hashlib, heapq, importlib.util, json, math, os, random, re, sqlite3, sys, time, unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -132,8 +133,8 @@ def baue():
 def _baue(db, cfg):
     db.executescript("""
       PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
-      CREATE TABLE satz(nr INTEGER PRIMARY KEY, id TEXT UNIQUE, quelle TEXT, klasse TEXT, art TEXT, titel TEXT, text TEXT,
-        ort TEXT, erstellt TEXT, zeit TEXT, sort TEXT, autor TEXT, projekt TEXT, eltern TEXT, felder TEXT);
+      CREATE TABLE satz(nr INTEGER PRIMARY KEY, id TEXT UNIQUE, quelle TEXT, klasse TEXT, art TEXT, titel TEXT,
+        ort TEXT, erstellt TEXT, zeit TEXT, sort TEXT, autor TEXT, projekt TEXT, eltern TEXT, einheit TEXT, felder TEXT, text TEXT);
       CREATE TABLE kante(von TEXT, nach TEXT, art TEXT, basis TEXT, sicher INTEGER, UNIQUE(von, nach, art));
       CREATE TABLE schluessel(wort TEXT PRIMARY KEY, id TEXT);
       CREATE TABLE offen(von TEXT, wort TEXT, UNIQUE(von, wort));
@@ -247,18 +248,24 @@ def _baue(db, cfg):
                 s["_autor"] = anzeige[pid]
 
     # 4. Ahnungen: Datensätze verschiedener Quellen mit mehreren gemeinsamen seltenen Wörtern
-    def wurzel(i):
+    def einheit(i):
+        """Oberster Datensatz unterhalb von Behältern: Ticket, Seite, Meeting, einzelne Nachricht, Commit."""
         gesehen = set()
-        while saetze[i].get("eltern") in saetze and i not in gesehen:
+        while i not in gesehen:
             gesehen.add(i)
-            i = saetze[i]["eltern"]
+            e = saetze[i].get("eltern")
+            if e not in saetze or saetze[e].get("behaelter"):
+                break
+            i = e
         return i
     wo = defaultdict(set)
     for i, s in saetze.items():
+        if s.get("behaelter"):
+            continue
         for w in set(re.findall(r"[^\W\d_]{5,}", falte((s.get("titel") or "") + " " + s["text"]))):
             menge = wo[w]
             if len(menge) <= 8:
-                menge.add(wurzel(i))
+                menge.add(einheit(i))
     paare = defaultdict(list)
     for w, ids in wo.items():
         if 2 <= len(ids) <= 8 and w not in STOPP:
@@ -267,7 +274,7 @@ def _baue(db, cfg):
                 for y in range(x + 1, len(ids)):
                     if ids[x].split(":")[0] != ids[y].split(":")[0]:
                         paare[ids[x], ids[y]].append(w)
-    fest = {frozenset(k[:2]) for k in kanten} | {frozenset((wurzel(a), wurzel(b))) for a, b, _ in kanten
+    fest = {frozenset(k[:2]) for k in kanten} | {frozenset((einheit(a), einheit(b))) for a, b, _ in kanten
                                                  if a in saetze and b in saetze}
     je = Counter()
     for (a, b), ws in sorted(paare.items(), key=lambda x: (-len(x[1]), x[0])):
@@ -276,19 +283,20 @@ def _baue(db, cfg):
             je[b] += 1
             kante(a, b, "vermutet", "gemeinsame seltene Wörter: " + ", ".join(sorted(ws)[:6]), 0)
 
-    db.executemany("INSERT INTO satz(id,quelle,klasse,art,titel,text,ort,erstellt,zeit,sort,autor,projekt,eltern,felder) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    db.executemany("INSERT INTO satz(id,quelle,klasse,art,titel,text,ort,erstellt,zeit,sort,autor,projekt,eltern,felder,einheit) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    [(i, i.split(":", 1)[0], s["klasse"], s["art"], s.get("titel") or "", s["text"], str(s["ort"]), str(s.get("zeit") or ""),
                      str(s.get("geaendert") or s.get("zeit") or ""), zeitwert(s.get("geaendert") or s.get("zeit")),
-                     s["_autor"], s["_projekt"], s.get("eltern") or "", json.dumps(s["_felder"], ensure_ascii=False))
+                     s["_autor"], s["_projekt"], s.get("eltern") or "", json.dumps(s["_felder"], ensure_ascii=False),
+                     "" if s.get("behaelter") else einheit(i))
                     for i, s in saetze.items()]
-                   + [(p, "person", "abgeleitet", "person", n, "", "aus allen Quellen", "", "", "", "", "", "", "{}")
+                   + [(p, "person", "abgeleitet", "person", n, "", "aus allen Quellen", "", "", "", "", "", "", "{}", "")
                       for p, n in anzeige.items()])
     db.executemany("INSERT INTO kante VALUES(?,?,?,?,?)", [(*k, *v) for k, v in kanten.items()])
     db.executemany("INSERT OR IGNORE INTO schluessel VALUES(?,?)", woerter.items())
     db.executemany("INSERT INTO offen VALUES(?,?)", offen)
     db.execute("INSERT INTO fts(fts) VALUES('rebuild')")
-    db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern);")
+    db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern, sort);")
     db.executemany("INSERT INTO info VALUES(?,?)", [("gebaut", datetime.now().isoformat(timespec="minutes")),
                                                     ("mehrdeutige_personen", str(len(mehrdeutig)))])
     return {"Datensätze": len(saetze), "Personen": len(anzeige), "Verbindungen": sum(v[1] for v in kanten.values()),
@@ -378,8 +386,27 @@ def suche(db, a):
     wo, p = filter_sql(a)
     fts = " OR ".join(fts_wort(f) for g in gruppen for f in g)
     basis = "FROM fts JOIN satz s ON s.nr=fts.rowid WHERE fts MATCH ? AND " + wo
-    gesamt = db.execute("SELECT count(*) " + basis, (fts, *p)).fetchone()[0]
-    zeilen = db.execute("SELECT s.*, bm25(fts, 3.0, 1.0) AS b " + basis + " ORDER BY b LIMIT 400", (fts, *p)).fetchall()
+    # Alle Treffer schlank holen und je Quelle auswählen: die besten und, bei Fragen zum Stand, die neuesten.
+    # Ein globaler Schnitt würde kleine Quellen wie Chats hinter Tausenden Commits abschneiden.
+    alle = db.execute("SELECT s.nr, s.quelle, s.sort, bm25(fts, 3.0, 1.0) AS b " + basis, (fts, *p)).fetchall()
+    gesamt, je_quelle, wahl = len(alle), defaultdict(list), {}
+    for z in alle:
+        je_quelle[z["quelle"]].append(z)
+    streng = set()
+    if a.stand and len(gruppen) > 1:
+        und = " AND ".join("(" + " OR ".join(map(fts_wort, g)) + ")" for g in gruppen)
+        streng = {z[0] for z in db.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (und,))}
+    for liste in je_quelle.values():
+        for z in heapq.nsmallest(150, liste, key=lambda z: z["b"]):
+            wahl[z["nr"]] = z["b"]
+        if a.stand:
+            for z in heapq.nlargest(100, [z for z in liste if not streng or z["nr"] in streng], key=lambda z: z["sort"]):
+                wahl[z["nr"]] = z["b"]
+    nummern, zeilen = list(wahl), []
+    for i in range(0, len(nummern), 500):
+        teil = nummern[i:i + 500]
+        zeilen += db.execute(f"SELECT * FROM satz WHERE nr IN ({','.join('?' * len(teil))})", teil).fetchall()
+    bestes = min(wahl.values(), default=-1) or -1      # bm25 ist negativ, kleiner ist besser
     neu = max((z["sort"] for z in zeilen if z["sort"]), default="")
 
     def frische(z):
@@ -394,7 +421,7 @@ def suche(db, a):
         t = falte(z["titel"] + " " + z["text"])
         treffer = sum(any(f[:-2] in t if len(f) >= 8 else f in t for f in g) for g in gruppen)
         satz[z["id"]] = z
-        punkte[z["id"]] = (treffer / len(gruppen) + 0.2 * min(1, -z["b"] / 15)) * frische(z)
+        punkte[z["id"]] = (treffer / len(gruppen) + 0.4 * wahl[z["nr"]] / bestes) * frische(z)
         grund[z["id"]] = f"{treffer}/{len(gruppen)} Begriffe"
     # Aktivierung breitet sich aus: Nachbarn guter Treffer werden mitgefunden
     beste = sorted(punkte, key=lambda i: -punkte[i])[:15]
@@ -410,14 +437,19 @@ def suche(db, a):
                 satz[k["n"]], punkte[k["n"]] = z, plus * frische(z)
                 grund[k["n"]] = f"verbunden mit {i} ({k['art']})"
     # Plätze je Quelle begrenzen, damit große Quellen kleine nicht verdrängen
-    reihe, je, rest, aus = sorted(punkte, key=lambda i: (-punkte[i], i)), Counter(), [], []
+    # und jeder Quelle mit gutem Treffer einen Platz sichern
+    reihe, je = sorted(punkte, key=lambda i: (-punkte[i], i)), Counter()
+    aus = []
     for i in reihe:
-        if je[satz[i]["quelle"]] < math.ceil(a.limit / 2):
+        if not je[satz[i]["quelle"]] and punkte[i] >= 0.5 * punkte[reihe[0]] and len(aus) < a.limit:
             je[satz[i]["quelle"]] += 1
             aus.append(i)
-        else:
-            rest.append(i)
-    aus = sorted((aus + rest)[:a.limit] if len(aus) < a.limit else aus[:a.limit], key=lambda i: (-punkte[i], i))
+    for grenze in (math.ceil(a.limit / 2), a.limit):
+        for i in reihe:
+            if len(aus) < a.limit and i not in aus and je[satz[i]["quelle"]] < grenze:
+                je[satz[i]["quelle"]] += 1
+                aus.append(i)
+    aus.sort(key=lambda i: (-punkte[i], i))
     ausgabe(f"{gesamt} Datensätze enthalten mindestens einen Begriff. Gezeigt: {len(aus)}")
     for i in aus:
         z = satz[i]
@@ -467,6 +499,14 @@ def oeffne(db, a):
     ids = teile(db, i)
     gelesen, platz, pos = [], SEITE, 0
     alle = ids if a.teile else ids[:1]
+    if a.umfeld:
+        s = db.execute("SELECT eltern, sort, nr FROM satz WHERE id=?", (i,)).fetchone()
+        if not s["eltern"]:
+            raise Fehler("Ohne übergeordneten Datensatz gibt es kein Umfeld.")
+        q = "SELECT id FROM satz WHERE eltern=? AND (sort, nr) {} (?, ?) ORDER BY sort {}, nr {} LIMIT ?"
+        w = (s["eltern"], s["sort"], s["nr"], min(a.umfeld, 30))
+        alle = [z["id"] for z in db.execute(q.format("<", "DESC", "DESC"), w)][::-1] + [i] \
+            + [z["id"] for z in db.execute(q.format(">", "ASC", "ASC"), w)]
     for x in alle:
         z = db.execute("SELECT * FROM satz WHERE id=?", (x,)).fetchone()
         ende = pos + max(1, len(z["text"]))
@@ -482,8 +522,8 @@ def oeffne(db, a):
         pos = ende
     naechste = a.ab + SEITE - platz
     if naechste < pos:
-        ausgabe(f"\n>>> Noch nicht alles gelesen. Weiter mit: oeffne {i} {'--teile ' if a.teile else ''}--ab {naechste}")
-    if not a.teile and len(ids) > 1:
+        ausgabe(f"\n>>> Noch nicht alles gelesen. Weiter mit: oeffne {i} {'--teile ' if a.teile else f'--umfeld {a.umfeld} ' if a.umfeld else ''}--ab {naechste}")
+    if not a.teile and not a.umfeld and len(ids) > 1:
         ausgabe(f"\n>>> Hat {len(ids) - 1} Unterteile. Alles lesen mit: oeffne {i} --teile")
     protokoll({"befehl": "oeffne", "id": i, "gelesen": gelesen})
 
@@ -514,19 +554,30 @@ def verbinde(db, a):
 
 def zustand(db, _=None):
     q = lambda s, *p: db.execute(s, p).fetchall()
-    mit = {z[0] for z in q("SELECT von FROM kante WHERE sicher=1 AND nach NOT LIKE 'person:%' UNION SELECT nach FROM kante WHERE sicher=1")}
-    ahn = {z[0] for z in q("SELECT von FROM kante WHERE sicher=0 UNION SELECT nach FROM kante WHERE sicher=0")}
-    pers = {z[0] for z in q("SELECT von FROM kante WHERE nach LIKE 'person:%'")}
-    quelle, je = {}, defaultdict(Counter)
-    for z in q("SELECT id, quelle FROM satz WHERE quelle<>'person'"):
-        i, quelle[z["id"]] = z["id"], z["quelle"]
-        je[z["quelle"]]["fest" if i in mit else "vermutet" if i in ahn else "person" if i in pers else "allein"] += 1
-    n = len(quelle)
-    ueber = sum(1 for z in q("SELECT von, nach FROM kante WHERE sicher=1") if quelle.get(z["von"], "x") != quelle.get(z["nach"], quelle.get(z["von"], "x")))
+    # Gezählt werden Einheiten (Ticket mit Kommentaren, Seite, Nachricht). Dass ein Commit in seinem Repo liegt
+    # oder ein Kommentar an seinem Ticket hängt, zählt nicht als Verknüpfung.
+    einheit, quelle, je = {}, {}, defaultdict(Counter)
+    for z in q("SELECT id, quelle, einheit FROM satz WHERE einheit<>''"):
+        einheit[z["id"]] = z["einheit"]
+        quelle[z["einheit"]] = z["einheit"].split(":", 1)[0]
+    mit, ahn, pers, ueber = set(), set(), set(), 0
+    for z in q("SELECT von, nach, sicher FROM kante WHERE art<>'teil_von'"):
+        a, b = einheit.get(z["von"]), einheit.get(z["nach"])
+        if a and z["nach"].startswith("person:"):
+            pers.add(a)
+        elif a and b and a != b:
+            (mit if z["sicher"] else ahn).update((a, b))
+            ueber += z["sicher"] and quelle[a] != quelle[b]
+    for i in quelle:
+        je[quelle[i]]["fest" if i in mit else "vermutet" if i in ahn else "person" if i in pers else "allein"] += 1
+    n = max(1, len(quelle))
     aus = ["# Zustand des Netzes", "", f"Vernetzt: {100 * sum(c['fest'] for c in je.values()) / n:.1f} %",
            f"Verbindungen zwischen verschiedenen Quellen: {ueber}", "",
-           "| Quelle | gesamt | fest verbunden | nur vermutet | nur über Person | allein |", "|---|---|---|---|---|---|"]
+           "| Quelle | Einheiten | fest verbunden | nur vermutet | nur über Person | allein |", "|---|---|---|---|---|---|"]
     aus += [f"| {k} | {sum(c.values())} | {c['fest']} | {c['vermutet']} | {c['person']} | {c['allein']} |" for k, c in sorted(je.items())]
+    gross = q("SELECT eltern, count(*) n FROM satz WHERE eltern IN (SELECT id FROM satz WHERE einheit<>'') GROUP BY eltern HAVING n>1000 ORDER BY n DESC LIMIT 10")
+    if gross:
+        aus += ["", "## Vermutlich Behälter (im Adapter `behaelter: True` setzen)", ""] + [f"- {z['eltern']}: {z['n']} Unterteile" for z in gross]
     aus += ["", "## Verweise ins Leere, häufigste zuerst", ""]
     aus += [f"- {z['wort']}: {z['n']}x, z. B. in {z['v']}" for z in q("SELECT wort, count(*) n, min(von) v FROM offen GROUP BY wort ORDER BY n DESC, wort LIMIT 15")] or ["- keine"]
     aus += ["", "## Stärkste Vermutungen, noch ohne festen Beleg", ""]
@@ -614,6 +665,7 @@ def main():
     s = sub.add_parser("oeffne")
     s.add_argument("id")
     s.add_argument("--teile", action="store_true")
+    s.add_argument("--umfeld", type=int, default=0)
     s.add_argument("--ab", type=int, default=0)
     s = sub.add_parser("verbinde")
     s.add_argument("id")

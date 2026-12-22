@@ -31,6 +31,7 @@ Sind deine eigenen Fragen gelöst, meldet das der Prüfstand. Dann den Task **Ne
 
 ## So wächst das Netz
 - **Feste Verbindungen** kommen aus den Rohdaten: Kennungen, Adressen, Commits, Felder, Mailadressen. Jede trägt ihre Begründung.
+- **Verlauf:** Chats und Transkripte werden mit den Nachrichten davor und danach gelesen.
 - **Vermutungen** entstehen aus gemeinsamen seltenen Wörtern. Sie helfen beim Suchen, gelten aber nie als Beleg. Findet der Analyst eine verlässliche Regel, werden daraus feste Verbindungen.
 - Gefragt wird ein Treffer, mitgefunden werden seine Nachbarn.
 - Nicht alles gehört zusammen. Ziel ist nicht 100 % vernetzt, sondern: Was zusammengehört, ist verbunden.

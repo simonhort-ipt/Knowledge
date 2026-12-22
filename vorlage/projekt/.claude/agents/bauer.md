@@ -16,6 +16,9 @@ Du bist der Bauer. Du lässt das Wissensnetz wachsen: mehr Daten, mehr richtige 
 Ein Datensatz: `{"id": "quelle:...", "klasse": "massgeblich|diskussion|abgeleitet|kuratiert", "art": "...", "titel": "...", "text": "...", "ort": "Datei und Stelle", "zeit": "ISO", "geaendert": "ISO", "autor": {"name": "...", "mail": "..."}, "beteiligte": [], "projekt": "...", "eltern": "quelle:...", "schluessel": ["PROJ-1", "https://..."], "verbindungen": [["PROJ-2", "blockiert"]], "felder": {"status": "..."}}`
 
 ## Regeln für das Netz
+- Sammelstellen wie Repo, Kanal, Chat oder Bereich bekommen `"behaelter": True`. Sonst gilt ihr ganzer Inhalt als eine Einheit und die Vernetzung wird geschönt.
+- Chatnachrichten hängen über `eltern` an ihrem Chat, damit `oeffne --umfeld` den Verlauf zeigt. Antworten verweisen über `verbindungen` mit `antwort_auf`.
+- Quellen wachsen verschieden schnell. IDs bleiben über alle Snapshots gleich, überlappende Snapshots dürfen nichts doppelt oder verloren gehen lassen.
 - Natürliche Einheiten: eine Nachricht, ein Kommentar, ein Sprecherblock, ein Abschnitt. Größere Einheiten hängen über `eltern` zusammen.
 - **Feste Verbindungen** entstehen nur aus den Rohdaten und tragen ihre Begründung: Kennung, Adresse, Commit, Feld der Quelle, Mailadresse.
 - **Vermutungen** (`sicher` 0) sind Suchhinweise. Fest werden sie nur durch eine allgemeine Regel mit nachprüfbarem Beleg, nie einzeln von Hand.
