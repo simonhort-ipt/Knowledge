@@ -4,8 +4,7 @@ from pathlib import Path
 
 WURZEL = Path(__file__).resolve().parent.parent
 ATTRAPPE = str(WURZEL / "tests/attrappe_claude.py")
-UMGEBUNG = {**os.environ, "PYTHONUTF8": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x.invalid",
-            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x.invalid"}
+UMGEBUNG = {**os.environ, "PYTHONUTF8": "1", "GIT_CONFIG_GLOBAL": os.devnull}   # wie ein Rechner ohne Git-Namen
 
 
 def lauf(*befehl, cwd, eingabe=None, **umgebung):

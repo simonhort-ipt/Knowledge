@@ -145,6 +145,9 @@ def main():
 
     if not (ziel / ".git").exists():
         subprocess.run(["git", "-C", str(ziel), "init", "-q"], check=True)
+    if not subprocess.run(["git", "-C", str(ziel), "config", "user.email"], capture_output=True).stdout.strip():
+        for k, v in (("user.name", "Werkstatt"), ("user.email", "werkstatt@localhost")):      # nur für dieses Projekt
+            subprocess.run(["git", "-C", str(ziel), "config", k, v], check=True)
     if a.demo and not neu_version:
         def lauf(*b, **k):
             return subprocess.run(b, cwd=ziel, capture_output=True, encoding="utf-8", errors="replace", **k)
