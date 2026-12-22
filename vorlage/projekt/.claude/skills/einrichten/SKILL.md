@@ -11,6 +11,15 @@ Führe den Nutzer in einfacher Sprache. Sag vor jedem Schritt in einem Satz, was
 Rohdaten und altes Repo sind nur lesbar. An `rohdaten`, `freigabe` und `gesperrte_orte` in `team.json` änderst du nichts, nicht freigegebene Quellen öffnest du nicht.
 
 1. **Adapter.** Schreib je Quelle aus `freigabe` die Datei `netz/adapter/<quelle>.py` mit `def lies(ordner)`. Das Format steht in `.claude/agents/bauer.md`. Aus dem alten Repo (`altes_repo`) darfst du die Formate ablesen. Achte auf `"behaelter": True` bei Repos, Kanälen und Chats, bei Chats und Kanälen zusätzlich `"fluss": True`, auf stabile IDs, `ort`, `eltern`, `schluessel`, beide Zeiten und Mailadressen.
+   **Confluence:** Nutze den fertigen Leser. Führ zuerst `python netz/confluence.py ORDNER` aus. Der Adapter ist dann meist nur:
+   ```python
+   from confluence import lies_confluence
+
+   def lies(ordner):
+       yield from lies_confluence(ordner, "confluence")
+   ```
+   `"confluence"` ist der Kurzname der Quelle. Falsch erkannte Felder korrigierst du mit `felder={...}`. Prüf Seiten mit möglichem Textverlust und Kommentare ohne Seite einzeln und erklär dem Nutzer, was du gefunden hast. Das Zählskript zählt hier nur Seiten (`quelle:ID`) und Kommentare (`quelle:kommentar/ID`).
+   **Andere lange Texte** wie Notizen: `from zerlegen import zerlege`.
    Mehrere Snapshots derselben Quelle: alle lesen, je ID den neuesten Stand nehmen, nichts verlieren, was in neueren Snapshots fehlt.
    Trag in `team.json` unter `nicht_sichten` rein technische Quellen ein, die niemand wie Text liest, etwa Commits und Builds.
 2. **Bauen.** `python netz/netz.py baue`, dann `zustand`. Kein Datensatz darf wegen eines Adapterfehlers abgelehnt werden. Zeig dem Nutzer je Quelle Anzahl und Zeitraum und frag, ob das stimmen kann.

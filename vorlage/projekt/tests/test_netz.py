@@ -116,6 +116,23 @@ class Netz(unittest.TestCase):
             self.assertEqual(gesehen.count(f"[{i} |"), 1, i)
         self.assertIn("Ende", gesehen)
 
+    def test_lange_seite_fuellt_nicht_die_trefferliste(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            alt = netz.PROJEKT, netz.SPEICHER, netz.lade_adapter, netz.HIER
+            netz.PROJEKT, netz.SPEICHER, netz.HIER = Path(t), Path(t) / ".netz", Path(t)
+            try:
+                (Path(t) / "team.json").write_text(json.dumps({"rohdaten": {"wiki": "."}, "freigabe": ["wiki"]}), encoding="utf-8")
+                s = lambda i, **k: dict(id=f"wiki:{i}", klasse="kuratiert", art="x", ort="o", **k)
+                netz.lade_adapter = lambda q: type("M", (), {"lies": staticmethod(lambda o: [s("gross", titel="Gross", text="")]
+                    + [s(f"gross#{i}", text="Ventil prüfen", eltern="wiki:gross") for i in range(50)]
+                    + [s(f"klein{i}", text="Ventil prüfen und danach noch vieles andere mehr erledigen") for i in range(5)])})
+                with contextlib.redirect_stdout(io.StringIO()):
+                    netz.baue()
+                aus = self.ruf("suche", "Ventil prüfen", "--limit", "8")
+            finally:
+                netz.PROJEKT, netz.SPEICHER, netz.lade_adapter, netz.HIER = alt
+        self.assertEqual(aus.count("wiki:klein"), 5)
+
     def test_verlauf_um_eine_nachricht(self):
         t = self.ruf("oeffne", "chat:2", "--umfeld", "1")
         self.assertTrue(t.index("chat:1") < t.index("chat:2") < t.index("chat:3"))

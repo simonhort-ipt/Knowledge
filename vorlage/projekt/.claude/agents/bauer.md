@@ -11,11 +11,14 @@ Du bist der Bauer. Du lässt das Wissensnetz wachsen: mehr Daten, mehr richtige 
 - `netz/netz.py`: baut das Netz und bietet `suche`, `zaehle`, `oeffne`, `verbinde`, `zustand`, `stichprobe`.
 - `netz/antworten.py`: lässt den Agenten `antworter` antworten und prüft jeden Beleg per Code.
 - `netz/adapter/<quelle>.py`: `lies(ordner)` liefert Datensätze einer Quelle.
+- `netz/zerlegen.py`: teilt lange Seiten an Überschriften, Tabellenzeilen, Aufgaben und Entscheidungen. Für alles nutzen, was lange Texte hat, auch Notizen.
+- `netz/confluence.py`: liest Confluence-Auszüge aus JSONL und nutzt den Zerleger. `python netz/confluence.py ORDNER` zeigt, was erkannt wird.
 - `netz/synonyme.json`: `{"wort": ["gleichbedeutend"]}`, nur allgemeine Fachbegriffe.
 
 Ein Datensatz: `{"id": "quelle:...", "klasse": "massgeblich|diskussion|abgeleitet|kuratiert", "art": "...", "titel": "...", "text": "...", "ort": "Datei und Stelle", "zeit": "ISO", "geaendert": "ISO", "autor": {"name": "...", "mail": "..."}, "beteiligte": [], "projekt": "...", "eltern": "quelle:...", "schluessel": ["PROJ-1", "https://..."], "verbindungen": [["PROJ-2", "blockiert"]], "felder": {"status": "..."}}`
 
 ## Regeln für das Netz
+- Datensätze in Lesereihenfolge liefern: `oeffne --teile` zeigt sie so.
 - Sammelstellen wie Repo, Kanal, Chat oder Bereich bekommen `"behaelter": True`, Chats und Kanäle zusätzlich `"fluss": True`, damit Nachrichten zu Gesprächen gebündelt werden. Sonst gilt ihr ganzer Inhalt als eine Einheit und die Vernetzung wird geschönt.
 - Chatnachrichten hängen über `eltern` an ihrem Chat, damit `oeffne --umfeld` den Verlauf zeigt. Antworten verweisen über `verbindungen` mit `antwort_auf`.
 - Quellen wachsen verschieden schnell. IDs bleiben über alle Snapshots gleich, überlappende Snapshots dürfen nichts doppelt oder verloren gehen lassen.

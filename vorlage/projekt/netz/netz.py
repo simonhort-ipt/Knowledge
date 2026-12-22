@@ -92,6 +92,8 @@ def lade_adapter(quelle):
     p = HIER / "adapter" / f"{quelle}.py"
     if not p.exists():
         raise Fehler(f"Adapter fehlt: netz/adapter/{quelle}.py")
+    if str(HIER) not in sys.path:                 # Adapter dürfen confluence.py und zerlegen.py benutzen
+        sys.path.insert(0, str(HIER))
     spec = importlib.util.spec_from_file_location("adapter_" + quelle, p)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -546,16 +548,20 @@ def suche(db, a):
                 grund[k["n"]] = f"verbunden mit {i} ({k['art']})"
     # Plätze je Quelle begrenzen, damit große Quellen kleine nicht verdrängen
     # und jeder Quelle mit gutem Treffer einen Platz sichern
-    reihe, je = sorted(punkte, key=lambda i: (-punkte[i], i)), Counter()
+    reihe, je, je_einheit = sorted(punkte, key=lambda i: (-punkte[i], i)), Counter(), Counter()
     aus = []
     for i in reihe:
         if not je[satz[i]["quelle"]] and punkte[i] >= 0.5 * punkte[reihe[0]] and len(aus) < a.limit:
             je[satz[i]["quelle"]] += 1
+            je_einheit[satz[i]["einheit"] or i] += 1
             aus.append(i)
-    for grenze in (math.ceil(a.limit / 2), a.limit):
+    # Erst höchstens drei Stücke je Seite, Ticket oder Gespräch. Bleibt Platz, wird aufgefüllt
+    for grenze, stuecke in ((math.ceil(a.limit / 2), 3), (a.limit, 3), (a.limit, a.limit)):
         for i in reihe:
-            if len(aus) < a.limit and i not in aus and je[satz[i]["quelle"]] < grenze:
+            e = satz[i]["einheit"] or i
+            if len(aus) < a.limit and i not in aus and je[satz[i]["quelle"]] < grenze and je_einheit[e] < stuecke:
                 je[satz[i]["quelle"]] += 1
+                je_einheit[e] += 1
                 aus.append(i)
     aus.sort(key=lambda i: (-punkte[i], i))
     ausgabe(f"{gesamt} Datensätze enthalten mindestens einen Begriff. Gezeigt: {len(aus)}")
@@ -599,7 +605,7 @@ def teile(db, i):
     while stapel:
         x = stapel.pop()
         aus.append(x)
-        stapel += [z["id"] for z in db.execute("SELECT id FROM satz WHERE eltern=? ORDER BY sort DESC, id DESC", (x,))]
+        stapel += [z["id"] for z in db.execute("SELECT id FROM satz WHERE eltern=? ORDER BY nr DESC", (x,))]
     return aus
 
 
@@ -694,7 +700,7 @@ def lage(db):
     """Je Einheit: fest verbunden, über Thema verbunden, vermutet, nur Person."""
     einheit = {z["id"]: z["einheit"] for z in db.execute("SELECT id, einheit FROM satz WHERE einheit<>''")}
     art, themen_von, ueber = defaultdict(set), defaultdict(set), 0
-    for z in db.execute("SELECT von, nach, art, sicher FROM kante WHERE art<>'teil_von'"):
+    for z in db.execute("SELECT von, nach, art, sicher FROM kante WHERE art NOT IN ('teil_von', 'unterseite_von')"):
         a, b = einheit.get(z["von"]), einheit.get(z["nach"])
         if a and z["nach"].startswith("person:"):
             art["person"].add(a)
@@ -715,8 +721,11 @@ def sichtstand():
 
 
 def einheit_text(db, e):
+    # Gespräche nach Zeit, Seiten und Meetings in Lesereihenfolge
+    kopf = db.execute("SELECT eltern FROM satz WHERE id=?", (e,)).fetchone()[0]
+    gespraech = kopf and db.execute("SELECT 1 FROM satz WHERE einheit=? AND id<>einheit AND eltern=?", (e, kopf)).fetchone()
     return "\n".join(f"[{z['id']} | {z['zeit'][:16]} | {z['autor'] or '-'}] {z['titel']}\n{z['text']}" for z in
-                     db.execute("SELECT * FROM satz WHERE einheit=? ORDER BY sort, nr", (e,)))
+                     db.execute("SELECT * FROM satz WHERE einheit=? ORDER BY " + ("sort, nr" if gespraech else "nr"), (e,)))
 
 
 def rest_ab(stand, e, text):
@@ -816,7 +825,7 @@ def zustand(db, _=None):
             f"{'-' if k in nicht else c['gesichtet']} |" for k, c in sorted(je.items())]
     gross = q("SELECT eltern, count(*) n FROM satz WHERE eltern IN (SELECT id FROM satz WHERE einheit<>'') GROUP BY eltern HAVING n>1000 ORDER BY n DESC LIMIT 10")
     if gross:
-        aus += ["", "## Vermutlich Behälter (im Adapter `behaelter: True` setzen)", ""] + [f"- {z['eltern']}: {z['n']} Unterteile" for z in gross]
+        aus += ["", "## Sehr große Einheiten: Sammelstelle (dann im Adapter `behaelter: True`) oder wirklich ein Dokument?", ""] + [f"- {z['eltern']}: {z['n']} Unterteile" for z in gross]
     aus += ["", "## Verweise ins Leere, häufigste zuerst", ""]
     aus += [f"- {z['wort']}: {z['n']}x, z. B. in {z['v']}" for z in q("SELECT wort, count(*) n, min(von) v FROM offen GROUP BY wort ORDER BY n DESC, wort LIMIT 15")] or ["- keine"]
     aus += ["", "## Stärkste Vermutungen, noch ohne festen Beleg", ""]

@@ -31,6 +31,7 @@ Sind deine eigenen Fragen gelöst, meldet das der Prüfstand. Dann den Task **Ne
 
 ## So wächst das Netz
 - **Themen und Vorhaben sind das Rückgrat.** Projekte, Initiativen und Verbesserungen stecken oft nur in Chats, Seiten und Meetings. Der Entdecker liest sich reihum durch alle Quellen, findet sie samt ihren wechselnden Namen und belegt jedes Thema mit wörtlichen Stellen. Der Code prüft das und verbindet alles, was dazugehört. Tickets sind eine Quelle unter vielen.
+- **Lange Seiten** werden an Überschriften geteilt. Tabellenzeilen, Aufgaben und einzelne Entscheidungen sind für sich auffindbar und behalten ihren Pfad auf der Seite. Prozessschritte bleiben zusammen. Protokolle bekommen das Datum aus ihrer Überschrift.
 - **Gespräche:** Chatnachrichten werden zu Gesprächen gebündelt, weil einzelne Nachrichten wenig sagen.
 - **Feste Verbindungen** kommen aus den Rohdaten: Kennungen, Adressen, Commits, Felder, Mailadressen. Jede trägt ihre Begründung.
 - **Verlauf:** Chats und Transkripte werden mit den Nachrichten davor und danach gelesen.

@@ -18,6 +18,7 @@ Ein Befehl pro Aufruf, ohne Verkettung oder Umleitung.
 1. Zerlege die Frage. Hat sie mehrere Lesarten, beantworte die naheliegendste und nenne die anderen.
    Geht es um ein Projekt, eine Initiative oder ein Thema, beginne mit `thema`. Such in allen Quellen, nicht nur in Tickets: Vieles steht nur in Chats, Seiten oder Meetings. Themen sind Wegweiser, belegt wird mit den Stellen selbst.
 2. Suche mit mehreren Formulierungen. Bei Fragen nach dem Stand der Dinge mit `--stand`: Das Neueste gilt, auch wenn ein altes Dokument besser passt.
+   Auf Seiten sind Tabellenzeilen, Aufgaben und einzelne Entscheidungen eigene Datensätze. `--feld rolle=entscheidung` (auch massnahme, prozess, risiko) und `--art aufgabe --feld status=offen` grenzen ein. Die Einordnung stammt aus Überschriften, sie ist ein Suchhilfsmittel und kein Beleg. Zählst du damit, sag das dazu.
 3. Bei Chatnachrichten und Transkripten lies den Verlauf mit `oeffne ID --gespraech` oder `--umfeld 8`. Einzelne Sätze führen in die Irre.
    Öffne, worauf du dich stützt, und folge Verbindungen in andere Quellen. "NUR VERMUTET" ist ein Suchhinweis, nie ein Beleg.
 4. Vergleich oder Bewertung: Lies beide Seiten vollständig mit `oeffne ID --teile` bis zum Ende und trag sie unter `vollstaendig_geprueft` ein. Hör nicht bei der ersten passenden Zusammenfassung auf.
