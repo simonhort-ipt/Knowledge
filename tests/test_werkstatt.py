@@ -52,6 +52,25 @@ class Werkstatt(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("NEUTRAL", self.stand("runde"))
 
+    def test_entdecktes_vorhaben_ohne_ticket(self):
+        def netz(*a):
+            r = lauf(sys.executable, "netz/netz.py", *a, cwd=self.p)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout
+        self.assertIn("Morgenlicht", netz("entdecke"))
+        vorher = netz("zustand")
+        (self.p / "netz/themen.json").write_text(json.dumps([{
+            "name": "Morgenlicht", "art": "verbesserung", "worum": "Hinweise bei der Schichtübergabe gehen nicht mehr verloren.",
+            "namen": ["neue Schichtübergabe", "neuen Schichtübergabe"],
+            "belege": [{"id": "wiki:103#0", "zitat": "Arbeitstitel der Verbesserung ist Morgenlicht"},
+                       {"id": "chat:m922", "zitat": "Beschluss zu Morgenlicht"}]}]), encoding="utf-8")
+        netz("baue")
+        t = netz("thema", "Morgenlicht")
+        for i in ("wiki:103#0", "chat:m920", "chat:m922", "treffen:t1/0"):      # im Treffen fällt der Name nie
+            self.assertIn(i, t)
+        self.assertIn("| treffen | 1 | 0 | 0 |", vorher)
+        self.assertIn("| treffen | 1 | 0 | 1 |", netz("zustand"))
+
     def test_gespeicherte_fragen_stoppen_geheime_messung(self):
         f = self.p / "netz/antworten.py"
         f.write_text(f.read_text(encoding="utf-8").replace(
@@ -97,6 +116,11 @@ class Werkstatt(unittest.TestCase):
             (2, "analyst", "Bash", {"command": f"grep x '{roh / 'chat'}'"}),
             (0, "analyst", "Read", {"file_path": str(roh / "jira/daten.json")}),
             (2, "pruefer", "Edit", {"file_path": str(self.pruefordner / "pruefstand.py")}),
+            (0, "entdecker", "Write", {"file_path": str(self.p / "netz/themen.json")}),
+            (2, "entdecker", "Write", {"file_path": str(self.p / "netz/netz.py")}),
+            (2, "entdecker", "Read", {"file_path": str(self.pruefordner / "fragen.jsonl")}),
+            (2, "bauer", "Write", {"file_path": str(self.p / "netz/themen.json")}),
+            (0, "antworter", "Bash", {"command": netz + 'thema "Morgenlicht"'}),
             (0, "architekt", "Write", {"file_path": str(self.p / "wissen/LEHREN.md")}),
         ]
         hook = json.loads((self.p / ".claude/settings.local.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]
@@ -122,8 +146,8 @@ class Assistent(unittest.TestCase):
             ziel, attrappe = b / "Netz", json.dumps([sys.executable, ATTRAPPE])
             u = {"WERKSTATT_CLAUDE": attrappe}
             start = [sys.executable, WURZEL / "start.py", ziel]
-            # Demo nein | falscher Pfad | Sammelordner, 4 Quellen aufnehmen und benennen | fertig | Freigaben: chat zuerst Unsinn | altes Repo
-            ein = ["n", str(b / "gibtsnicht"), str(b / "daten"), "j"] + ["", ""] * 4 + ["", "vielleicht", "j", "j", "j", "j", ""]
+            # Demo nein | falscher Pfad | Sammelordner, 5 Quellen aufnehmen und benennen | fertig | Freigaben: chat zuerst Unsinn | altes Repo
+            ein = ["n", str(b / "gibtsnicht"), str(b / "daten"), "j"] + ["", ""] * 5 + ["", "vielleicht", "j", "j", "j", "j", "j", ""]
             # Fragen: erst in den Rohdaten (abgelehnt), dann richtig | Claude starten: nein = Pause
             ein += [str(b / "daten/chat/daten.json"), str(b / "gold/meine_fragen.json"), "n"]
             r = lauf(*start, cwd=b, eingabe="\n".join(ein) + "\n", **u)

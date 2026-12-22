@@ -40,9 +40,19 @@ def schreibe(ziel):
         {"id": "m907", "von": p(5), "zeit": "2026-06-22T08:05:00+02:00", "kanal": "allgemein", "text": "Bin heute auf Dienstreise."},
         {"id": "m904", "von": p(1), "zeit": "2026-06-23T09:00:00+02:00", "kanal": "nova", "text": "Details stehen in NOVA-999, das ist hier nicht gesammelt."},
         {"id": "m905", "von": p(0), "zeit": "2026-06-24T09:00:00+02:00", "kanal": "nova", "text": F["chat"]}]
+    # Eine Initiative ganz ohne Ticket: verteilt auf Wiki, Chat und Treffen, unter wechselnden Namen
+    wiki.append({"id": "103", "titel": "Schichtübergabe neu denken", "url": "https://wiki.demo.invalid/seite/103", "von": p(3), "zeit": "2026-05-04T08:00:00Z",
+                 "abschnitte": [["Anlass", "Bei der Schichtübergabe gehen Hinweise verloren. Arbeitstitel der Verbesserung ist Morgenlicht."],
+                                ["Idee", "Eine gemeinsame Tafel ersetzt die Zettel."]]})
+    chat += [{"id": f"m{n}", "von": p(i), "zeit": z_, "kanal": "werkhalle", "text": x} for n, i, z_, x in (
+        (920, 3, "2026-05-20T07:00:00Z", "Morgenlicht: Die Tafel ist bestellt."), (921, 0, "2026-05-20T07:10:00Z", "Super, dann testen wir zuerst in Halle 3."),
+        (922, 1, "2026-09-14T07:00:00Z", "Beschluss zu Morgenlicht: Nach dem Test in Halle 3 führen wir die Tafel ab November überall ein."),
+        (923, 2, "2026-09-14T07:05:00Z", "Einverstanden, ich sage den Leitungen Bescheid."))]
+    treffen = [{"id": "t1", "titel": "Runde Werkhalle", "zeit": "2026-10-06T13:00:00Z", "teilnehmer": [p(0), p(1), p(3)],
+                "beitraege": [[p(3), "Zur neuen Schichtübergabe fehlt noch die Schulung."], [p(1), "Die Schulung mache ich, zwei Termine im Oktober."], [p(0), "Gut, danach schauen wir auf die Kosten."]]}]
     git = [{"sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "von": p(2), "zeit": "2026-07-01T12:00:00Z", "text": "NOVA-12: Verfahren Delta eingebaut"},
            {"sha": "b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f80", "von": p(1), "zeit": "2026-07-03T12:00:00Z", "text": "Folgefehler aus a1b2c3d behoben"}]
-    for name, inhalt in (("jira", tickets), ("wiki", wiki), ("chat", chat), ("git", git)):
+    for name, inhalt in (("jira", tickets), ("wiki", wiki), ("chat", chat), ("git", git), ("treffen", treffen)):
         (d / name).mkdir(parents=True, exist_ok=True)
         (d / name / "daten.json").write_text(json.dumps(inhalt, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -59,6 +69,8 @@ FRAGEN = [
     ("anweisung", "Wo melden sich Gäste an?", ["Empfang"], ["wiki:102#0"]),
     ("fakt", "Wer hat zugesagt, den Testbericht zu NOVA-13 zu liefern?", ["Dana Wolf"], ["chat:m902"]),
     ("mehrdeutig", "Welcher Alex Roth übernimmt die Abnahme von NOVA-13?", [["nicht eindeutig", "unklar", "mehrdeutig", "nicht erkennbar"]], ["chat:m903"]),
+    ("vorhaben", "Worum geht es bei Morgenlicht und was wurde zuletzt beschlossen?", ["Schichtübergabe", "Tafel", "November"], ["wiki:103#0", "chat:m922"]),
+    ("vorhaben", "Wer übernimmt die Schulung zur neuen Schichtübergabe?", ["Ben Kurz"], ["treffen:t1/1"]),
     ("nicht_vorhanden", "Wie hoch ist das Budget für das Projekt Nova?", None, None),
     ("nicht_vorhanden", "Wer hat die Kantine geplant?", None, None),
 ]

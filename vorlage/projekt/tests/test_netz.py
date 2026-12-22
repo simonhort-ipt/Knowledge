@@ -14,11 +14,20 @@ DATEN = {
         dict(id="jira:AB-12", klasse="massgeblich", art="ticket", titel="Zwölf", text="", ort="c", zeit="2026-01-03", verbindungen=[["AB-1", "blockiert"]]),
         dict(id="falsch", klasse="massgeblich", art="ticket", text="x", ort="d")],
     "chat": [
-        dict(id="chat:k", klasse="massgeblich", art="kanal", titel="Kanal", text="", ort="k", behaelter=True),
+        dict(id="chat:k", klasse="massgeblich", art="kanal", titel="Kanal", text="", ort="k", behaelter=True, fluss=True),
         dict(id="chat:1", eltern="chat:k", klasse="diskussion", art="nachricht", text="Siehe https://t.invalid/AB-1?x=2 und AB-99, nicht UTF-8", ort="e", zeit="2026-03-01T10:00:00+02:00", autor=A),
         dict(id="chat:2", eltern="chat:k", klasse="diskussion", art="nachricht", text="Pumpe geprüft", ort="f", zeit="2026-03-02", autor=B),
         dict(id="chat:3", eltern="chat:k", klasse="diskussion", art="nachricht", text="Pumpen ok", ort="g", zeit="2026-03-03", autor={"name": "Lang, Kim"}),
-        dict(id="chat:4", eltern="chat:k", klasse="diskussion", art="nachricht", text="ok", ort="h", zeit="2026-03-04", autor={"name": "Süß, Udo"})]}
+        dict(id="chat:4", eltern="chat:k", klasse="diskussion", art="nachricht", text="ok", ort="h", zeit="2026-03-04", autor={"name": "Süß, Udo"}),
+        dict(id="chat:5", eltern="chat:k", klasse="diskussion", art="nachricht", text="Morgenlicht startet, Tafel kommt", ort="i", zeit="2026-04-01T08:00:00Z", autor=B),
+        dict(id="chat:6", eltern="chat:k", klasse="diskussion", art="nachricht", text="Super, machen wir so", ort="j", zeit="2026-04-01T09:00:00Z", autor=C),
+        dict(id="chat:7", eltern="chat:k", klasse="diskussion", art="nachricht", text="Die neue Übergabe läuft gut", ort="l", zeit="2026-05-01T09:00:00Z", autor=C),
+        dict(id="chat:8", eltern="chat:k", klasse="diskussion", art="nachricht", text="Stand Morgenlichts: fertig", ort="m", zeit="2026-06-01T09:00:00Z", autor=B)]}
+THEMEN = [
+    {"name": "Morgenlicht", "art": "initiative", "worum": "Bessere Übergabe.", "namen": ["Pumpenpflege"],
+     "belege": [{"id": "chat:5", "zitat": "Morgenlicht startet"}, {"id": "chat:7", "zitat": "neue Übergabe läuft"}]},
+    {"name": "Erfunden", "art": "projekt", "worum": "x", "belege": [{"id": "chat:5", "zitat": "steht nicht da"}, {"id": "chat:7", "zitat": "neue Übergabe läuft"}]},
+    {"name": "Einseitig", "art": "projekt", "worum": "x", "belege": [{"id": "chat:5", "zitat": "Morgenlicht startet"}, {"id": "chat:6", "zitat": "Super, machen wir"}]}]
 
 
 class Netz(unittest.TestCase):
@@ -29,6 +38,8 @@ class Netz(unittest.TestCase):
         cls.alt = netz.PROJEKT, netz.SPEICHER, netz.lade_adapter
         netz.PROJEKT, netz.SPEICHER = t, t / ".netz"
         (t / "team.json").write_text(json.dumps({"rohdaten": {q: "." for q in DATEN}, "freigabe": list(DATEN)}), encoding="utf-8")
+        cls.hier, netz.HIER = netz.HIER, t
+        (t / "themen.json").write_text(json.dumps(THEMEN), encoding="utf-8")
         netz.lade_adapter = lambda q: type("M", (), {"lies": staticmethod(lambda o: [dict(x) for x in DATEN[q]])})
         with contextlib.redirect_stdout(io.StringIO()):
             netz.baue()
@@ -37,6 +48,7 @@ class Netz(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.db.close()
+        netz.HIER = cls.hier
         netz.PROJEKT, netz.SPEICHER, netz.lade_adapter = cls.alt
         with contextlib.suppress(OSError):
             cls.tmp.cleanup()
@@ -73,16 +85,47 @@ class Netz(unittest.TestCase):
         self.assertIn(("verfasst", "person:?kim lang"), self.kanten("chat:3"))
         self.assertIn(("verfasst", "person:udo@x.invalid"), self.kanten("chat:4"))
 
+    def test_thema_verbindet_auch_ohne_kennung(self):
+        self.assertEqual({v for v, in self.db.execute("SELECT von FROM kante WHERE nach='thema:morgenlicht'")}, {"chat:5", "chat:7", "chat:8"})
+        t = self.ruf("thema", "Morgenlicht")
+        self.assertTrue(t.index("chat:8") < t.index("chat:7") < t.index("chat:5"))
+        self.assertIn("chat:7", self.ruf("suche", "Was gibt es bei Morgenlicht?"))
+
+    def test_unbelegte_themen_kommen_nicht_ins_netz(self):
+        gruende = [g for g, in self.db.execute("SELECT grund FROM abgelehnt WHERE quelle='thema'")]
+        self.assertEqual(len(gruende), 2)               # erfundenes Zitat, zwei Belege aus demselben Gespräch
+        self.assertNotIn("thema:", self.ruf("ids"))
+
+    def test_thema_ist_kein_beleg(self):
+        self.assertIn("Wegweiser", self.pruefe([{"id": "thema:morgenlicht", "zitat": "Bessere Übergabe"}])[0])
+
+    def test_gespraeche_werden_gebuendelt(self):
+        t = self.ruf("oeffne", "chat:6", "--gespraech")
+        self.assertIn("chat:5", t)
+        self.assertNotIn("chat:7", t)
+
+    def test_sichten_zeigt_alles_genau_einmal(self):
+        gesehen = ""
+        for _ in range(60):
+            t = self.ruf("sichte", "--zeichen", "2000")
+            if "Alles gesichtet" in t:
+                break
+            gesehen += t
+        self.assertIn("Alles gesichtet", t)
+        for i in ("chat:1", "chat:6", "jira:AB-12"):
+            self.assertEqual(gesehen.count(f"[{i} |"), 1, i)
+        self.assertIn("Ende", gesehen)
+
     def test_verlauf_um_eine_nachricht(self):
         t = self.ruf("oeffne", "chat:2", "--umfeld", "1")
         self.assertTrue(t.index("chat:1") < t.index("chat:2") < t.index("chat:3"))
         self.assertNotIn("chat:4", t)
 
     def test_behaelter_zaehlt_nicht_als_verknuepfung(self):
-        self.assertIn("| chat | 4 | 1 | 0 | 3 | 0 |", self.ruf("zustand"))
+        self.assertIn("| chat | 7 | 1 | 3 | 0 | 3 | 0 |", self.ruf("zustand"))
 
     def test_vertragsbruch_wird_gezaehlt(self):
-        self.assertEqual(self.db.execute("SELECT sum(anzahl) FROM abgelehnt").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("SELECT sum(anzahl) FROM abgelehnt WHERE quelle<>'thema'").fetchone()[0], 1)
 
     def test_zaehlen_mit_geerbtem_feld_und_liste(self):
         self.assertIn("Anzahl: 2\n", self.ruf("zaehle", "--feld", "team=rot"))
@@ -115,7 +158,7 @@ class Netz(unittest.TestCase):
 
     def test_zahl_nur_aus_zaehlung(self):
         k = self.ruf("zaehle", "--art", "nachricht").split("\n")[0]
-        self.assertEqual(self.pruefe([{"id": k, "zitat": "4"}]), [])
+        self.assertEqual(self.pruefe([{"id": k, "zitat": "8"}]), [])
         self.assertTrue(self.pruefe([{"id": k, "zitat": "5"}]))
 
     def test_nicht_gefunden_braucht_suchen(self):

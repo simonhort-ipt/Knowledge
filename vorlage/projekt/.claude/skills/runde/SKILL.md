@@ -15,7 +15,7 @@ Steht in STATUS.md, dass du auf eine Session wartest, prüfe, ob das Ergebnis al
 Schritte einer Runde. Trage jeden in STATUS.md ein, bevor du die Nachricht sendest:
 1. `pruefer`: bei der allerersten Runde Bestand prüfen, Ausgangswert messen und annehmen.
 2. `analyst`: zuletzt angenommene Runde analysieren oder, wenn die Fragen gelöst sind, die Vernetzung. Ergebnis nach `wissen/luecken.md`.
-3. Eine Lücke auswählen, `wissen/auftraege/NNN.md` schreiben, `bauer` beauftragen.
+3. Eine Lücke auswählen, `wissen/auftraege/NNN.md` schreiben und `bauer` oder `entdecker` beauftragen. Sind beide sinnvoll, ist dran, wer zuletzt nicht dran war.
 4. Nach dem Bericht: `pruefer` misst die neue Runde, bei Änderungen am Einlesen vorher den Bestand.
 5. Urteil aus MESSUNG.md anwenden, Entscheidung in STATUS.md begründen und eine Zeile in `wissen/LEHREN.md` ergänzen: Auftrag, Wirkung, behalten oder verworfen, warum. Die Runde ist fertig.
 

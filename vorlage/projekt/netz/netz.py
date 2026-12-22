@@ -6,6 +6,11 @@
   zaehle [--gruppe FELD]        Exakt zählen
   oeffne ID [--teile] [--ab N]  Datensatz lesen, --teile mit allen Unterteilen
   oeffne ID --umfeld N          Datensatz mit N Nachbarn davor und danach (Gesprächsverlauf)
+  oeffne ID --gespraech         Das ganze Gespräch, zu dem eine Nachricht gehört
+  themen                        Alle bekannten Vorhaben und Themen mit Umfang und letzter Aktivität
+  thema NAME                    Verlauf eines Themas über alle Quellen
+  sichte [--quelle Q]           Nächstes noch ungelesenes Stück aus den Daten, für den Entdecker
+  entdecke                      Begriffe, die sich häufen, aber noch zu keinem Thema gehören
   verbinde ID [--tiefe 1-3]     Verbindungen mit Begründung zeigen
   zustand                       Was ist verknüpft, was noch nicht?
   stichprobe [N]                Zufällige Verbindungen zum Nachprüfen
@@ -16,7 +21,7 @@ Nur Python-Standardbibliothek. Kein Modellaufruf, nichts verlässt den Rechner.
 """
 import argparse, hashlib, heapq, importlib.util, json, math, os, random, re, sqlite3, sys, time, unicodedata
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
@@ -247,11 +252,59 @@ def _baue(db, cfg):
             if rolle == "verfasst":
                 s["_autor"] = anzeige[pid]
 
-    # 4. Ahnungen: Datensätze verschiedener Quellen mit mehreren gemeinsamen seltenen Wörtern
+    # 4. Gespräche: Nachrichten eines Chats gehören zusammen, bis eine längere Pause kommt
+    gespraech, fluss = {}, defaultdict(list)
+    for i, s in saetze.items():
+        if s.get("eltern") in saetze and saetze[s["eltern"]].get("fluss"):
+            fluss[s["eltern"]].append((zeitwert(s.get("zeit")), i))
+    pause = timedelta(hours=cfg.get("gespraech_pause_stunden", 4))
+    for liste in fluss.values():
+        start = letzte = None
+        for z, i in sorted(liste):
+            antwort = next((v[0] for v in saetze[i].get("verbindungen", []) if v[1] == "antwort_auf" and v[0] in gespraech), None)
+            jetzt = datetime.fromisoformat(z) if z else None
+            if antwort:
+                gespraech[i] = gespraech[antwort]
+                continue
+            if start is None or not jetzt or not letzte or jetzt - letzte > pause:
+                start = i
+            gespraech[i], letzte = start, jetzt
+
+    # 5. Themen: vom Entdecker gefunden, hier per Code geprüft und wörtlich verknüpft
+    themen = lade_themen(saetze, gespraech, ablehnung)
+    anfang, funde = defaultdict(list), defaultdict(list)
+    for tid, th in themen.items():
+        for name in th["namen"]:
+            w = re.findall(r"\w+", falte(name))
+            anfang[w[0]].append((w, tid, name))
+            for endung in ("s", "n", "en", "es") if len(w) == 1 else ():
+                anfang[w[0] + endung].append(([w[0] + endung], tid, name))
+        for b in th["belege"]:
+            kante(b["id"], tid, "gehoert_zu", f"Beleg: {b['zitat'][:80]}")
+    if anfang:
+        for i, s in saetze.items():
+            w = re.findall(r"\w+", falte((s.get("titel") or "") + " " + s["text"]))
+            for n, x in enumerate(w):
+                for muster, tid, name in anfang.get(x, ()):
+                    if w[n:n + len(muster)] == muster:
+                        funde[tid, name].append(i)
+        grenze = max(60, len(saetze) // 50)
+        for (tid, name), ids in funde.items():
+            if len(set(ids)) > grenze:           # ein Allerweltswort würde alles mit allem verbinden
+                ablehnung["thema", f"Name zu allgemein, ignoriert: {name}"] += 1
+                themen[tid]["namen"].remove(name)
+                continue
+            for i in ids:
+                kante(i, tid, "gehoert_zu", f"nennt: {name}")
+    db.executemany("INSERT INTO abgelehnt VALUES(?,?,?)", [(q, g, n) for (q, g), n in ablehnung.items() if q == "thema"])
+
+    # 6. Ahnungen: Datensätze verschiedener Quellen mit mehreren gemeinsamen seltenen Wörtern
     def einheit(i):
         """Oberster Datensatz unterhalb von Behältern: Ticket, Seite, Meeting, einzelne Nachricht, Commit."""
         gesehen = set()
         while i not in gesehen:
+            if i in gespraech:
+                return gespraech[i]
             gesehen.add(i)
             e = saetze[i].get("eltern")
             if e not in saetze or saetze[e].get("behaelter"):
@@ -291,7 +344,9 @@ def _baue(db, cfg):
                      "" if s.get("behaelter") else einheit(i))
                     for i, s in saetze.items()]
                    + [(p, "person", "abgeleitet", "person", n, "", "aus allen Quellen", "", "", "", "", "", "", "{}", "")
-                      for p, n in anzeige.items()])
+                      for p, n in anzeige.items()]
+                   + [(t, "thema", "abgeleitet", th["art"], th["name"], th["worum"] + "\nAuch genannt: " + ", ".join(th["namen"]), "netz/themen.json",
+                       "", "", "", "", "", "", json.dumps({"namen": th["namen"]}, ensure_ascii=False), "") for t, th in themen.items()])
     db.executemany("INSERT INTO kante VALUES(?,?,?,?,?)", [(*k, *v) for k, v in kanten.items()])
     db.executemany("INSERT OR IGNORE INTO schluessel VALUES(?,?)", woerter.items())
     db.executemany("INSERT INTO offen VALUES(?,?)", offen)
@@ -299,9 +354,42 @@ def _baue(db, cfg):
     db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern, sort);")
     db.executemany("INSERT INTO info VALUES(?,?)", [("gebaut", datetime.now().isoformat(timespec="minutes")),
                                                     ("mehrdeutige_personen", str(len(mehrdeutig)))])
-    return {"Datensätze": len(saetze), "Personen": len(anzeige), "Verbindungen": sum(v[1] for v in kanten.values()),
+    return {"Datensätze": len(saetze), "Personen": len(anzeige), "Themen": len(themen), "Verbindungen": sum(v[1] for v in kanten.values()),
             "Vermutungen": sum(not v[1] for v in kanten.values()), "offene Verweise": len(offen),
             "abgelehnt": sum(ablehnung.values())}
+
+
+THEMENARTEN = {"projekt", "initiative", "aufgabe", "verbesserung", "entscheidung", "problem", "thema"}
+
+
+def lade_themen(saetze, gespraech, ablehnung):
+    """Ein Thema gilt nur mit zwei wörtlichen Belegen aus verschiedenen Stellen. Ungeprüftes kommt nicht ins Netz."""
+    p, eng, gut = HIER / "themen.json", lambda s: re.sub(r"\s+", " ", str(s)).strip(), {}
+    if not p.exists():
+        return gut
+    try:
+        roh = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise Fehler(f"themen.json ist kein gültiges JSON: {e}")
+    for t in roh:
+        name = eng(t.get("name", ""))
+        tid = "thema:" + re.sub(r"\W+", "-", falte(name)).strip("-")
+        namen = list(dict.fromkeys([name, *map(eng, t.get("namen") or [])]))
+        namen = [n for n in namen if len(re.sub(r"\W", "", n)) >= 3]
+        belege = [b for b in t.get("belege") or [] if b.get("id") in saetze and len(eng(b.get("zitat", ""))) >= 8
+                  and eng(b["zitat"]) in eng((saetze[b["id"]].get("titel") or "") + " " + saetze[b["id"]]["text"])]
+        grund = None
+        if not namen or tid == "thema:" or tid in gut:
+            grund = "Name fehlt, ist zu kurz oder doppelt"
+        elif t.get("art") not in THEMENARTEN or not eng(t.get("worum", "")):
+            grund = "art oder worum fehlt"
+        elif len({gespraech.get(b["id"], b["id"]) for b in belege}) < 2:
+            grund = "weniger als zwei wörtliche Belege aus verschiedenen Stellen"
+        if grund:
+            ablehnung["thema", f"{name or '?'}: {grund}"] += 1
+            continue
+        gut[tid] = {"name": name, "art": t["art"], "worum": eng(t["worum"]), "namen": namen, "belege": belege}
+    return gut
 
 
 # ---------- Abfragen ----------
@@ -329,9 +417,12 @@ def synonyme():
     return {falte(k): [falte(x) for x in v] for k, v in d.items()}
 
 
-def begriffe(text):
-    """Jeder Begriff ist eine Liste gleichwertiger Formen."""
+def begriffe(text, themen=()):
+    """Jeder Begriff ist eine Liste gleichwertiger Formen. Nennt die Frage ein Thema, zählen auch dessen andere Namen."""
     syn, aus = synonyme(), []
+    for namen in themen:
+        text = re.sub(r"\b" + re.escape(namen[0]) + r"\b", " ", text, flags=re.I)
+        aus.append([falte(n) for n in namen])
     for w in re.findall(r"\w+(?:-\w+)*", text):
         f = falte(w)
         if f not in STOPP and w.casefold() not in STOPP and (len(f) > 1 or f.isdigit()):
@@ -379,8 +470,21 @@ def filter_sql(a):
     return " AND ".join(w), p
 
 
+def themen_in(db, text):
+    """Themen, deren Name im Text vorkommt: {id: [genannter Name, übrige Namen]}"""
+    t, aus = " " + " ".join(re.findall(r"\w+", falte(text))) + " ", {}
+    for z in db.execute("SELECT id, felder FROM satz WHERE quelle='thema'"):
+        namen = json.loads(z["felder"])["namen"]
+        for n in namen:
+            if " " + " ".join(re.findall(r"\w+", falte(n))) + " " in t:
+                aus[z["id"]] = [n] + [x for x in namen if x != n]
+                break
+    return aus
+
+
 def suche(db, a):
-    gruppen = begriffe(a.anfrage)
+    gemeint = themen_in(db, a.anfrage)
+    gruppen = begriffe(a.anfrage, gemeint.values())
     if not gruppen:
         raise Fehler("Die Suche enthält kein suchbares Wort.")
     wo, p = filter_sql(a)
@@ -423,6 +527,10 @@ def suche(db, a):
         satz[z["id"]] = z
         punkte[z["id"]] = (treffer / len(gruppen) + 0.4 * wahl[z["nr"]] / bestes) * frische(z)
         grund[z["id"]] = f"{treffer}/{len(gruppen)} Begriffe"
+    for tid in gemeint:                          # was zum gefragten Thema gehört, zählt mehr
+        for k in db.execute("SELECT von FROM kante WHERE nach=? AND art='gehoert_zu'", (tid,)):
+            if k["von"] in punkte:
+                punkte[k["von"]] += 0.3
     # Aktivierung breitet sich aus: Nachbarn guter Treffer werden mitgefunden
     beste = sorted(punkte, key=lambda i: -punkte[i])[:15]
     for i in beste:
@@ -460,12 +568,14 @@ def suche(db, a):
             if q >= 0:
                 pos = max(0, q - 60)
                 break
-        ausgabe(f"\n{i}  [{z['klasse']}, {z['art']}, {z['zeit'] or 'ohne Datum'}, {z['autor'] or '-'}]  {grund[i]}\n  {z['titel']}\n  … {t[pos:pos + 220]}")
+        ausgabe(f"\n{i}  [{z['klasse']}, {z['art']}, {z['zeit'] or 'ohne Datum'}, {z['autor'] or '-'}]  {grund[i]}{'  WEGWEISER, kein Beleg: weiter mit thema' if z['quelle'] == 'thema' else ''}\n  {z['titel']}\n  … {t[pos:pos + 220]}")
     protokoll({"befehl": "suche", "anfrage": a.anfrage, "treffer": gesamt, "ids": aus})
 
 
 def zaehle(db, a):
     wo, p = filter_sql(a)
+    if a.quelle != "thema":
+        wo += " AND s.quelle<>'thema'"
     n = db.execute(f"SELECT count(*) FROM satz s WHERE {wo}", p).fetchone()[0]
     filt = {k: v for k, v in vars(a).items() if v and k not in ("befehl", "limit")}
     kennung = "zaehlung:" + hashlib.sha256(json.dumps([filt, n], sort_keys=True).encode()).hexdigest()[:10]
@@ -478,10 +588,9 @@ def zaehle(db, a):
             for x in w if isinstance(w, list) else [w]:
                 c[str(x) if x not in (None, "") else "(leer)"] += 1
         zeilen += [f"{k}: {v}" for k, v in c.most_common(100)]
-    for z in db.execute(f"SELECT s.id FROM satz s WHERE {wo} ORDER BY s.sort DESC LIMIT 20", p):
-        zeilen.append("  " + z["id"])
-    text = "\n".join(zeilen)
-    ausgabe(f"{kennung}\nFilter: {json.dumps(filt, ensure_ascii=False)}\n{text}" + ("\n  …" if n > 20 else ""))
+    text = "\n".join(zeilen)                     # nur Ergebnisse, keine IDs: sonst "belegt" eine ID zufällig eine Zahl
+    beispiele = "".join("\n  " + z["id"] for z in db.execute(f"SELECT s.id FROM satz s WHERE {wo} ORDER BY s.sort DESC LIMIT 20", p))
+    ausgabe(f"{kennung}\nFilter: {json.dumps(filt, ensure_ascii=False)}\n{text}{beispiele}" + ("\n  …" if n > 20 else ""))
     protokoll({"befehl": "zaehle", "id": kennung, "filter": filt, "text": text})
 
 
@@ -499,7 +608,10 @@ def oeffne(db, a):
     ids = teile(db, i)
     gelesen, platz, pos = [], SEITE, 0
     alle = ids if a.teile else ids[:1]
-    if a.umfeld:
+    if a.gespraech:
+        e = db.execute("SELECT einheit FROM satz WHERE id=?", (i,)).fetchone()[0]
+        alle = [z["id"] for z in db.execute("SELECT id FROM satz WHERE einheit=? AND einheit<>'' ORDER BY sort, nr", (e,))] or alle
+    elif a.umfeld:
         s = db.execute("SELECT eltern, sort, nr FROM satz WHERE id=?", (i,)).fetchone()
         if not s["eltern"]:
             raise Fehler("Ohne übergeordneten Datensatz gibt es kein Umfeld.")
@@ -522,8 +634,8 @@ def oeffne(db, a):
         pos = ende
     naechste = a.ab + SEITE - platz
     if naechste < pos:
-        ausgabe(f"\n>>> Noch nicht alles gelesen. Weiter mit: oeffne {i} {'--teile ' if a.teile else f'--umfeld {a.umfeld} ' if a.umfeld else ''}--ab {naechste}")
-    if not a.teile and not a.umfeld and len(ids) > 1:
+        ausgabe(f"\n>>> Noch nicht alles gelesen. Weiter mit: oeffne {i} {'--teile ' if a.teile else '--gespraech ' if a.gespraech else f'--umfeld {a.umfeld} ' if a.umfeld else ''}--ab {naechste}")
+    if not a.teile and not a.umfeld and not a.gespraech and len(ids) > 1:
         ausgabe(f"\n>>> Hat {len(ids) - 1} Unterteile. Alles lesen mit: oeffne {i} --teile")
     protokoll({"befehl": "oeffne", "id": i, "gelesen": gelesen})
 
@@ -534,7 +646,7 @@ def verbinde(db, a):
     for stufe in range(1, a.tiefe + 1):
         neu = []
         for x in rand:
-            if stufe > 1 and x.startswith("person:"):
+            if stufe > 1 and x.startswith(("person:", "thema:")):
                 continue                       # Personen sind Knotenpunkte, darüber hinaus wird alles beliebig
             for k in db.execute("""SELECT k.nach AS n, k.art, k.basis, k.sicher, '->' AS r FROM kante k WHERE k.von=?
                                    UNION ALL SELECT k.von, k.art, k.basis, k.sicher, '<-' FROM kante k WHERE k.nach=?""", (x, x)):
@@ -552,29 +664,156 @@ def verbinde(db, a):
     protokoll({"befehl": "verbinde", "id": i, "anzahl": len(funde)})
 
 
-def zustand(db, _=None):
-    q = lambda s, *p: db.execute(s, p).fetchall()
-    # Gezählt werden Einheiten (Ticket mit Kommentaren, Seite, Nachricht). Dass ein Commit in seinem Repo liegt
-    # oder ein Kommentar an seinem Ticket hängt, zählt nicht als Verknüpfung.
-    einheit, quelle, je = {}, {}, defaultdict(Counter)
-    for z in q("SELECT id, quelle, einheit FROM satz WHERE einheit<>''"):
-        einheit[z["id"]] = z["einheit"]
-        quelle[z["einheit"]] = z["einheit"].split(":", 1)[0]
-    mit, ahn, pers, ueber = set(), set(), set(), 0
-    for z in q("SELECT von, nach, sicher FROM kante WHERE art<>'teil_von'"):
+def themen(db, a):
+    zeilen = db.execute("""SELECT t.id, t.art, t.titel, t.text, count(s.id) n, count(DISTINCT s.quelle) q, min(nullif(s.sort,'')) von, max(s.sort) bis,
+        group_concat(DISTINCT s.quelle) quellen FROM satz t LEFT JOIN kante k ON k.nach=t.id AND k.art='gehoert_zu' LEFT JOIN satz s ON s.id=k.von
+        WHERE t.quelle='thema' GROUP BY t.id ORDER BY bis DESC""").fetchall()
+    ausgabe(f"{len(zeilen)} Themen, zuletzt aktive zuerst")
+    for z in zeilen:
+        ausgabe(f"\n{z['id']}  [{z['art']}] {z['titel']}: {z['n']} Stellen in {z['quellen']}, {(z['von'] or '?')[:10]} bis {(z['bis'] or '?')[:10]}\n  {z['text'].splitlines()[0]}")
+    protokoll({"befehl": "themen", "anzahl": len(zeilen)})
+
+
+def thema(db, a):
+    treffer = [a.name] if db.execute("SELECT 1 FROM satz WHERE id=? AND quelle='thema'", (a.name,)).fetchone() else list(themen_in(db, a.name))
+    if not treffer:
+        raise Fehler("Kein Thema mit diesem Namen. Alle zeigt: themen")
+    for tid in treffer:
+        t = db.execute("SELECT * FROM satz WHERE id=?", (tid,)).fetchone()
+        z = db.execute("""SELECT s.*, k.basis FROM kante k JOIN satz s ON s.id=k.von WHERE k.nach=? AND k.art='gehoert_zu' ORDER BY s.sort DESC""", (tid,)).fetchall()
+        ausgabe(f"{tid}  [{t['art']}] {t['titel']}\n{t['text']}\nWEGWEISER, kein Beleg: Für Belege die Stellen öffnen.\n"
+                f"Quellen: {dict(Counter(x['quelle'] for x in z))}\nBeteiligt: {', '.join(n for n, _ in Counter(x['autor'] for x in z if x['autor']).most_common(8))}\n"
+                f"Verlauf, Neuestes zuerst, gezeigt {min(len(z), a.limit)} von {len(z)}:")
+        for x in z[:a.limit]:
+            ausgabe(f"- {x['zeit'][:10] or 'ohne Datum'}  {x['id']}  {x['autor'] or '-'}: {re.sub(chr(10), ' ', x['text'] or x['titel'])[:140]}")
+    protokoll({"befehl": "thema", "ids": treffer})
+
+
+# ---------- Entdecken ----------
+def lage(db):
+    """Je Einheit: fest verbunden, über Thema verbunden, vermutet, nur Person."""
+    einheit = {z["id"]: z["einheit"] for z in db.execute("SELECT id, einheit FROM satz WHERE einheit<>''")}
+    art, themen_von, ueber = defaultdict(set), defaultdict(set), 0
+    for z in db.execute("SELECT von, nach, art, sicher FROM kante WHERE art<>'teil_von'"):
         a, b = einheit.get(z["von"]), einheit.get(z["nach"])
         if a and z["nach"].startswith("person:"):
-            pers.add(a)
+            art["person"].add(a)
+        elif a and z["art"] == "gehoert_zu":
+            themen_von[z["nach"]].add(a)
         elif a and b and a != b:
-            (mit if z["sicher"] else ahn).update((a, b))
-            ueber += z["sicher"] and quelle[a] != quelle[b]
-    for i in quelle:
-        je[quelle[i]]["fest" if i in mit else "vermutet" if i in ahn else "person" if i in pers else "allein"] += 1
-    n = max(1, len(quelle))
-    aus = ["# Zustand des Netzes", "", f"Vernetzt: {100 * sum(c['fest'] for c in je.values()) / n:.1f} %",
+            art["fest" if z["sicher"] else "vermutet"].update((a, b))
+            ueber += z["sicher"] and a.split(":")[0] != b.split(":")[0]
+    for es in themen_von.values():
+        if len(es) > 1:                         # ein Thema mit nur einer Stelle verbindet nichts
+            art["thema"] |= es
+    return einheit, art, ueber
+
+
+def sichtstand():
+    p = PROJEKT / "wissen" / "gesichtet.json"
+    return p, (json.loads(p.read_text(encoding="utf-8")) if p.exists() else {})
+
+
+def einheit_text(db, e):
+    return "\n".join(f"[{z['id']} | {z['zeit'][:16]} | {z['autor'] or '-'}] {z['titel']}\n{z['text']}" for z in
+                     db.execute("SELECT * FROM satz WHERE einheit=? ORDER BY sort, nr", (e,)))
+
+
+def rest_ab(stand, e, text):
+    """Ab welchem Zeichen ist die Einheit noch ungelesen? Gewachsene Gespräche werden nur ergänzt."""
+    s = stand.get(e)
+    if s and hashlib.sha256(text[:s[0]].encode()).hexdigest()[:12] == s[1]:
+        return s[0]
+    return 0
+
+
+def sichte(db, a):
+    aus = set(config().get("nicht_sichten", []))
+    einheit, art, _ = lage(db)
+    p, stand = sichtstand()
+    kopf = {z["id"]: z for z in db.execute("SELECT id, quelle, klasse, sort FROM satz WHERE id=einheit")}
+    juengste = {z[0]: z[1] for z in db.execute("SELECT einheit, max(sort) FROM satz WHERE einheit<>'' GROUP BY einheit")}
+    kand = [e for e in set(einheit.values()) if e in kopf and kopf[e]["quelle"] not in aus and (not a.quelle or kopf[e]["quelle"] == a.quelle)]
+    # Reihum durch die Quellen, damit keine große Quelle die anderen verdrängt. Je Quelle: Unverbundenes und Neues zuerst
+    kand.sort(key=lambda e: juengste[e], reverse=True)
+    kand.sort(key=lambda e: (e in art["fest"]) + (e in art["thema"]))
+    je, rang = Counter(), {}
+    for e in kand:
+        rang[e] = je[kopf[e]["quelle"]]
+        je[kopf[e]["quelle"]] += 1
+    platz, gezeigt = a.zeichen, 0
+    for e in sorted(kand, key=lambda e: (rang[e], e)):
+        if platz < 400:
+            break
+        text = einheit_text(db, e)
+        ab = rest_ab(stand, e, text)
+        if ab >= len(text):
+            continue
+        teil = text[ab:ab + platz]
+        ausgabe(f"##### Einheit {e}" + (f" (Fortsetzung ab Zeichen {ab})" if ab else "") + f"\n{teil}\n")
+        ende = ab + len(teil)
+        stand[e] = [ende, hashlib.sha256(text[:ende].encode()).hexdigest()[:12]]
+        platz -= len(teil)
+        gezeigt += 1
+    p.parent.mkdir(exist_ok=True)
+    p.write_text(json.dumps(stand), encoding="utf-8")
+    ausgabe(f">>> {gezeigt} Einheiten gezeigt und als gesichtet vermerkt." if gezeigt else ">>> Alles gesichtet.")
+
+
+def entdecke(db, a):
+    """Begriffe, die in mehreren Einheiten und bei mehreren Leuten auftauchen, aber noch zu keinem Thema gehören."""
+    aus, (einheit, art, _) = set(config().get("nicht_sichten", [])), lage(db)
+    bekannt = {w for z in db.execute("SELECT felder FROM satz WHERE quelle='thema'") for n in json.loads(z["felder"])["namen"] for w in re.findall(r"\w+", falte(n))}
+    orte, leute, form = defaultdict(set), defaultdict(set), {}
+    for z in db.execute("SELECT id, quelle, einheit, titel, text, autor FROM satz WHERE einheit<>''"):
+        if z["quelle"] in aus or z["einheit"] in art["thema"]:
+            continue
+        for w in set(re.findall(r"\b[A-ZÄÖÜ][\w-]{3,}\b", z["titel"] + " " + z["text"])):
+            f_ = falte(w)
+            if f_ not in STOPP and f_ not in bekannt and not SCHLUESSEL.fullmatch(w):
+                orte[f_].add(z["einheit"])
+                leute[f_].add(z["autor"])
+                form.setdefault(f_, w)
+    grenze = max(25, len(set(einheit.values())) // 200)
+    gut = [w for w, o in orte.items() if 3 <= len(o) <= grenze and len(leute[w]) >= 2]
+    gut.sort(key=lambda w: (-len({e.split(':')[0] for e in orte[w]}), -len(orte[w]), w))
+    gruppen = []
+    for w in gut[:400]:                          # Begriffe, die meist zusammen auftreten, gehören zusammen
+        for g in gruppen:
+            if len(orte[w] & g[1]) / len(orte[w] | g[1]) >= 0.4:
+                g[0].append(w)
+                break
+        else:
+            gruppen.append(([w], orte[w]))
+    ausgabe(f"{len(gruppen)} auffällige Begriffe oder Gruppen, gezeigt {min(len(gruppen), a.limit)}. Das sind Hinweise, noch keine Themen.")
+    for ws, o in gruppen[:a.limit]:
+        ausgabe(f"- {', '.join(form[w] for w in ws[:6])}: {len(o)} Einheiten in {', '.join(sorted({e.split(':')[0] for e in o}))}, z. B. {', '.join(sorted(o)[:3])}")
+
+
+def zustand(db, _=None):
+    q = lambda s, *p: db.execute(s, p).fetchall()
+    # Gezählt werden Einheiten (Gespräch, Seite, Meeting, Ticket). Dass ein Commit in seinem Repo liegt
+    # oder ein Kommentar an seinem Ticket hängt, zählt nicht als Verknüpfung.
+    einheit, art, ueber = lage(db)
+    alle, je = set(einheit.values()), defaultdict(Counter)
+    laenge = Counter()
+    for z in q("SELECT einheit, sum(length(text) + length(titel)) n FROM satz WHERE einheit<>'' GROUP BY einheit"):
+        laenge[z["einheit"]] = z["n"]
+    stand, nicht = sichtstand()[1], set(config().get("nicht_sichten", []))
+    for e in alle:
+        c = je[e.split(":", 1)[0]]
+        c[next((k for k in ("fest", "thema", "vermutet", "person") if e in art[k]), "allein")] += 1
+        c["gesichtet"] += e in stand and stand[e][0] >= laenge[e]
+    summe = lambda c: sum(c[k] for k in ("fest", "thema", "vermutet", "person", "allein"))
+    mittel = lambda w: sum(w) / len(w) if w else 0
+    aus = ["# Zustand des Netzes", "",
+           f"Vernetzt: {mittel([100 * (c['fest'] + c['thema']) / summe(c) for c in je.values()]):.1f} % (Mittel über die Quellen, jede zählt gleich viel)",
+           f"Gesichtet: {mittel([100 * c['gesichtet'] / summe(c) for k, c in je.items() if k not in nicht]):.1f} % (ohne {', '.join(sorted(nicht)) or 'Ausnahmen'})",
+           f"Themen: {q('SELECT count(*) FROM satz WHERE quelle=?', 'thema')[0][0]}",
            f"Verbindungen zwischen verschiedenen Quellen: {ueber}", "",
-           "| Quelle | Einheiten | fest verbunden | nur vermutet | nur über Person | allein |", "|---|---|---|---|---|---|"]
-    aus += [f"| {k} | {sum(c.values())} | {c['fest']} | {c['vermutet']} | {c['person']} | {c['allein']} |" for k, c in sorted(je.items())]
+           "| Quelle | Einheiten | direkt verbunden | über ein Thema | nur vermutet | nur über Person | allein | gesichtet |", "|---|---|---|---|---|---|---|---|"]
+    aus += [f"| {k} | {summe(c)} | {c['fest']} | {c['thema']} | {c['vermutet']} | {c['person']} | {c['allein']} | "
+            f"{'-' if k in nicht else c['gesichtet']} |" for k, c in sorted(je.items())]
     gross = q("SELECT eltern, count(*) n FROM satz WHERE eltern IN (SELECT id FROM satz WHERE einheit<>'') GROUP BY eltern HAVING n>1000 ORDER BY n DESC LIMIT 10")
     if gross:
         aus += ["", "## Vermutlich Behälter (im Adapter `behaelter: True` setzen)", ""] + [f"- {z['eltern']}: {z['n']} Unterteile" for z in gross]
@@ -583,7 +822,7 @@ def zustand(db, _=None):
     aus += ["", "## Stärkste Vermutungen, noch ohne festen Beleg", ""]
     aus += [f"- {z['von']} ~ {z['nach']}: {z['basis']}" for z in q("SELECT * FROM kante WHERE sicher=0 ORDER BY length(basis) DESC, von LIMIT 15")] or ["- keine"]
     aus += ["", "## Beispiele ganz ohne Verbindung", ""]
-    aus += ["- " + i for i in sorted(set(quelle) - mit - ahn - pers)[:15]] or ["- keine"]
+    aus += ["- " + i for i in sorted(alle - art['fest'] - art['thema'] - art['vermutet'] - art['person'])[:15]] or ["- keine"]
     aus += ["", "## Abgelehnte Datensätze", ""]
     aus += [f"- {z['quelle']}: {z['anzahl']}x {z['grund']}" for z in q("SELECT * FROM abgelehnt ORDER BY anzahl DESC")] or ["- keine"]
     aus += ["", f"Mehrdeutige Personennamen: {q('SELECT wert FROM info WHERE name=?', 'mehrdeutige_personen')[0][0]}"]
@@ -617,6 +856,9 @@ def pruefe_antwort(antwort, protokollpfad):
             if not re.search(r"(?<!\d)" + re.escape(z) + r"(?!\d)", eng(zaehlungen[i])) or not z:
                 fehler.append(f"{i}: Zahl steht nicht im Ergebnis der Zählung")
             continue
+        if i.startswith(("thema:", "person:")):
+            fehler.append(f"{i}: ist nur ein Wegweiser, kein Beleg")
+            continue
         s = db.execute("SELECT text, titel, felder FROM satz WHERE id=?", (i,)).fetchone()
         if not s:
             fehler.append(f"{i}: gibt es nicht")
@@ -639,7 +881,7 @@ def pruefe_antwort(antwort, protokollpfad):
                 bis = max(bis, e) if v <= bis else bis
             if x not in gelesen or bis < n:
                 fehler.append(f"{x}: als vollständig geprüft angegeben, aber nicht ganz gelesen")
-    if not antwort.get("gefunden") and sum(e["befehl"] in ("suche", "zaehle") for e in log) < 2:
+    if not antwort.get("gefunden") and sum(e["befehl"] in ("suche", "zaehle", "thema") for e in log) < 2:
         fehler.append("Nicht gefunden behauptet, aber weniger als zwei Suchen ausgeführt")
     return fehler
 
@@ -649,7 +891,7 @@ def main():
         s.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="befehl", required=True)
-    for n in ("baue", "zustand"):
+    for n in ("baue", "zustand", "themen"):
         sub.add_parser(n)
     for n in ("suche", "zaehle"):
         s = sub.add_parser(n)
@@ -665,12 +907,20 @@ def main():
     s = sub.add_parser("oeffne")
     s.add_argument("id")
     s.add_argument("--teile", action="store_true")
+    s.add_argument("--gespraech", action="store_true")
     s.add_argument("--umfeld", type=int, default=0)
     s.add_argument("--ab", type=int, default=0)
     s = sub.add_parser("verbinde")
     s.add_argument("id")
     s.add_argument("--tiefe", type=int, default=1, choices=(1, 2, 3))
     s.add_argument("--limit", type=int, default=40)
+    s = sub.add_parser("thema")
+    s.add_argument("name")
+    s.add_argument("--limit", type=int, default=40)
+    s = sub.add_parser("sichte")
+    s.add_argument("--quelle")
+    s.add_argument("--zeichen", type=int, default=12000)
+    sub.add_parser("entdecke").add_argument("--limit", type=int, default=40)
     sub.add_parser("stichprobe").add_argument("n", type=int, nargs="?", default=20)
     sub.add_parser("ids").add_argument("--ort", action="store_true")
     a = p.parse_args()
@@ -679,7 +929,7 @@ def main():
             return baue()
         db = oeffne_db()
         if a.befehl == "ids":
-            for z in db.execute("SELECT id, ort FROM satz WHERE quelle<>'person' ORDER BY id"):
+            for z in db.execute("SELECT id, ort FROM satz WHERE quelle NOT IN ('person', 'thema') ORDER BY id"):
                 print(z["id"] + ("\t" + z["ort"] if a.ort else ""))
             return
         globals()[a.befehl](db, a)

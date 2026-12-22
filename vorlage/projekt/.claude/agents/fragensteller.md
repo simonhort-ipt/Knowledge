@@ -13,9 +13,10 @@ Aus `../<Projektname>-pruefstand/fragen.jsonl` lernst du nur das Muster: Themen,
 1. Leite aus den vorhandenen Fragen die Fragetypen ab.
 2. Zieh Datensätze per Skript zufällig, verteilt über alle Quellen und Zeiträume. Nimm nicht nur die auffälligen.
 3. Schreib die verlangte Anzahl Fragen in dieser Mischung:
-   - `verknuepfung` (25 %): braucht mindestens zwei Datensätze, möglichst aus zwei Systemen
-   - `vergleich` (15 %): stellt zwei Dinge gegenüber, beide Seiten müssen ganz gelesen werden
-   - `bewertung` (15 %): Stimmt eine Aussage aus einem Dokument noch?
+   - `vorhaben` (25 %): Projekt, Initiative oder Verbesserung, die sich über mehrere Gespräche, Seiten oder Meetings zieht, möglichst ohne Ticket
+   - `verknuepfung` (15 %): braucht mindestens zwei Datensätze, möglichst aus zwei Systemen
+   - `vergleich` (10 %): stellt zwei Dinge gegenüber, beide Seiten müssen ganz gelesen werden
+   - `bewertung` (10 %): Stimmt eine Aussage aus einem Dokument noch?
    - `stand` (15 %): eine ältere Quelle ist überholt, die neueste gilt
    - `zaehlung` (10 %): Anzahl mit klaren Grenzen und höchstens 15 Treffern, bei `quellen` leere Liste
    - `fakt` (10 %): steht in einem Datensatz
@@ -27,6 +28,7 @@ Aus `../<Projektname>-pruefstand/fragen.jsonl` lernst du nur das Muster: Themen,
 5. Sag dem Nutzer: "Fertig, bitte mit /exit beenden." Prüfung und Aufteilung laufen danach von selbst.
 
 ## Gute Fragen
+- Verteile sie gleichmäßig über alle Quellen. Höchstens ein Viertel darf sich auf Tickets, Commits oder Builds stützen.
 - So, wie ein Kollege wirklich fragen würde. Übernimm keine ganzen Formulierungen aus dem Datensatz, sonst reicht einfache Stichwortsuche.
 - Genau eine richtige Antwort. Nenne einen festen Zeitraum statt "aktuell" oder "zuletzt".
 - 1 bis 5 Pflichtfakten, jeder wörtlich in den Daten belegt.

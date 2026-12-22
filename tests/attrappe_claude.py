@@ -16,7 +16,7 @@ if sys.argv[1].startswith("/einrichten"):         # spielt die Einrichtungs-Sess
     fragen = json.loads((pruef / "eingang/meine_fragen.json").read_text(encoding="utf-8"))
     (pruef / "alle.jsonl").write_text("\n".join(map(json.dumps, fragen)), encoding="utf-8")
     cfg = json.loads((projekt / "team.json").read_text(encoding="utf-8"))
-    cfg.update(rohbestand_befehl=["python", f"../{pruef.name}/rohbestand.py"],
+    cfg.update(nicht_sichten=["git"], rohbestand_befehl=["python", f"../{pruef.name}/rohbestand.py"],
                antworter_befehl=["python", __file__, "antworter"], richter_befehl=["python", __file__, "richter"])
     (projekt / "team.json").write_text(json.dumps(cfg), encoding="utf-8")
     sys.exit()
@@ -54,6 +54,15 @@ if "blockiert" in frage:
 if "Commit" in frage:
     netz("oeffne", "a1b2c3d")
     antworte("a1b2c3d von Cem Aydin", [("git:a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "Verfahren Delta eingebaut")])
+if "Morgenlicht" in frage:
+    netz("thema", "Morgenlicht")
+    netz("oeffne", "wiki:103", "--teile")
+    netz("oeffne", "chat:m922", "--gespraech")
+    antworte("Verbesserung der Schichtübergabe mit einer Tafel, ab November überall.",
+             [("wiki:103#0", "Schichtübergabe gehen Hinweise verloren"), ("chat:m922", "ab November überall")])
+if "Schulung" in frage:
+    netz("oeffne", "treffen:t1", "--teile")
+    antworte("Ben Kurz", [("treffen:t1/1", "Die Schulung mache ich")])
 if "Testbericht" in frage:
     netz("oeffne", "chat:m902")
     antworte("Dana Wolf bis zum 15.07.2026", [("chat:m902", "bis zum 15.07.2026")])

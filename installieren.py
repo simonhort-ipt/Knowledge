@@ -9,7 +9,7 @@ import argparse, json, shutil, subprocess, sys
 from pathlib import Path
 
 VORLAGE = Path(__file__).resolve().parent / "vorlage"
-ROLLEN = ["pruefer", "analyst", "bauer", "architekt"]
+ROLLEN = ["pruefer", "analyst", "entdecker", "bauer", "architekt"]
 
 
 def lade(p):
@@ -37,9 +37,9 @@ def demo_anlegen(ziel, pruef, cfg):
         shutil.copyfile(q, ziel / "netz/adapter" / q.name)
     shutil.copyfile(VORLAGE / "demo/rohbestand.py", pruef / "rohbestand.py")
     (pruef / "alle.jsonl").write_text("".join(json.dumps(f, ensure_ascii=False) + "\n" for f in welt.fragen()), encoding="utf-8")
-    quellen = ["jira", "wiki", "chat", "git"]
+    quellen = ["jira", "wiki", "chat", "git", "treffen"]
     cfg.update(rohdaten={q: str(roh / q) for q in quellen}, freigabe=quellen,
-               rohbestand_befehl=["python", f"../{pruef.name}/rohbestand.py"], paket_groesse=20)
+               rohbestand_befehl=["python", f"../{pruef.name}/rohbestand.py"], paket_groesse=20, nicht_sichten=["git"])
 
 
 def main():
@@ -84,7 +84,7 @@ def main():
                 if z.exists():
                     if z.read_bytes() == q.read_bytes():
                         continue
-                    if not neu_version or q.name in ("team.json", "synonyme.json"):
+                    if not neu_version or q.name in ("team.json", "synonyme.json", "themen.json"):
                         if q.name != "team.json":
                             behalten.append(str(z))
                         continue

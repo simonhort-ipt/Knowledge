@@ -14,8 +14,9 @@ ERLAUBT = {  # Wer darf wohin schreiben (relativ zum Projekt; {p} = Prüfstand)
     "gegenpruefer": [],
     "antworter": [],
     "analyst": ["wissen/luecken.md"],
+    "entdecker": ["netz/themen.json", "wissen/entdeckungen.md"],
 }
-BAUER_TABU = ["wissen/", ".claude/", ".vscode/", "team.json"]
+BAUER_TABU = ["netz/themen.json", "wissen/", ".claude/", ".vscode/", "team.json"]
 SHELL_VERBOTEN = [r"\bgit\s+push\b", r"\bgit\s+reset\s+--hard\b", r"\bgit\s+clean\b", r"\bgit\s+checkout\s+--\s"]
 
 
@@ -48,7 +49,7 @@ def main():
     # Alle Testfragen am Stück: für Agenten immer tabu, für die Einrichtung nur bis zur Aufteilung
     if not rolle and not (pruef / "fragen.jsonl").exists():
         fragenorte = []
-    kein_pruefstand = rolle in ("bauer", "architekt", "gegenpruefer")
+    kein_pruefstand = rolle in ("bauer", "architekt", "gegenpruefer", "entdecker")
     sitzungen = Path.home() / ".claude" / "projects"
 
     if tool in ("Bash", "PowerShell", "Monitor"):
@@ -65,8 +66,8 @@ def main():
         if rolle == "gegenpruefer":
             nein("Der Gegenprüfer arbeitet ohne Shell.")
         if rolle == "antworter" and not re.fullmatch(
-                r"python3?(\.exe)? netz[/\\]netz\.py (suche|zaehle|oeffne|verbinde)( [^;&|`$<>\r\n]*)?", bef.strip()):
-            nein("Erlaubt ist nur: python netz/netz.py suche|zaehle|oeffne|verbinde ..., ein Befehl ohne Sonderzeichen ; & | ` $ < >")
+                r"python3?(\.exe)? netz[/\\]netz\.py (suche|zaehle|oeffne|verbinde|themen|thema)( [^;&|`$<>\r\n]*)?", bef.strip()):
+            nein("Erlaubt ist nur: python netz/netz.py suche|zaehle|oeffne|verbinde|themen|thema ..., ein Befehl ohne Sonderzeichen ; & | ` $ < >")
         for o in fragenorte:
             if str(o).casefold() in klein or o.as_posix().casefold() in klein or f"{o.parent.name}/{o.name}".casefold() in klein.replace("\\", "/"):
                 nein("Die vollständigen Testfragen sind gesperrt.")
@@ -76,7 +77,7 @@ def main():
         for m in SHELL_VERBOTEN:
             if re.search(m, bef):
                 nein("Dieser Git-Befehl ist gesperrt. Zum Zurücknehmen git revert nutzen.")
-        if rolle in ("bauer", "architekt", "analyst") and re.search(r"(\.\.[\\/]?[*?\[]|\.\.\s*$)", bef):
+        if rolle in ("bauer", "architekt", "analyst", "entdecker") and re.search(r"(\.\.[\\/]?[*?\[]|\.\.\s*$)", bef):
             nein("Bitte keine Suche oberhalb des Projektordners.")
         return
 

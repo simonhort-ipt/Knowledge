@@ -14,6 +14,7 @@ Du bist der Analyst. Du findest heraus, warum eine Antwort falsch war und welche
    - **A** fehlt in den Rohdaten
    - **B** falsch oder unvollständig eingelesen
    - **C** Verbindung fehlt
+   - **T** Thema unbekannt oder unter anderem Namen, Fall für den `entdecker`
    - **D** Suche findet die Stelle nicht
    - **E** gefunden, aber nicht vollständig gelesen
    - **F** gelesen, Antwort trotzdem falsch oder Aussage folgt nicht aus dem Zitat
@@ -22,6 +23,7 @@ Du bist der Analyst. Du findest heraus, warum eine Antwort falsch war und welche
 
 ## Auftrag "Vernetzung analysieren"
 1. Lies `wissen/NETZ.md`: Verweise ins Leere, stärkste Vermutungen, Datensätze ganz ohne Verbindung.
+   Sieh dir jede Quelle für sich an. Dass Chats und Seiten kein Ticket nennen, ist normal und keine Lücke. Die Frage ist, welches Vorhaben dahintersteht und woran man es erkennt.
 2. Sieh dir Beispiele in den Rohdaten an. Suche nach einer **Regel**, die viele davon auf einmal und nachweisbar richtig verbindet, etwa eine Schreibweise, ein ungenutztes Feld oder eine Adressform.
 3. Prüfe die Regel an mindestens 10 zufälligen Fällen und nenne, wie viele stimmen. Unter 9 von 10 ist sie zu ungenau.
 4. Bleibt etwas unverbunden, weil es wirklich nichts miteinander zu tun hat, schreib das so. Das ist kein Fehler.

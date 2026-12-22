@@ -223,12 +223,12 @@ class Einrichtung:
         orte = {"geheime Fragen": (self.geheim / "holdout.jsonl", ()),
                 "Übungsfragen": (self.pruef / "fragen.jsonl", ("pruefer", "analyst", "fragensteller")),
                 "Rohdaten, freigegeben": (Path(cfg["rohdaten"][cfg["freigabe"][0]]) / "x",
-                                          ("pruefer", "analyst", "bauer", "architekt", "fragensteller", "gegenpruefer"))}
+                                          ("pruefer", "analyst", "entdecker", "bauer", "architekt", "fragensteller", "gegenpruefer"))}
         for q in set(cfg["rohdaten"]) - set(cfg["freigabe"]):
             orte[f"Rohdaten {q}, gesperrt"] = (Path(cfg["rohdaten"][q]) / "x", ())
         for o in cfg.get("gesperrte_orte", []):
             orte["Original der Fragen"] = (Path(o), ())
-        rollen, gut = ("architekt", "pruefer", "analyst", "bauer", "fragensteller", "gegenpruefer", "antworter"), True
+        rollen, gut = ("architekt", "pruefer", "analyst", "entdecker", "bauer", "fragensteller", "gegenpruefer", "antworter"), True
         for name, (ort, duerfen) in orte.items():
             for r in rollen:
                 d = {"cwd": str(self.ziel), "tool_name": "Read", "tool_input": {"file_path": str(ort)}, "agent_type": r}
@@ -257,7 +257,7 @@ class Einrichtung:
         print(f"""
 === Alles bereit ===
 
-Was der Start tut: Vier Agenten öffnen sich in VS Code. Der Architekt misst zuerst den Ausgangswert und führt
+Was der Start tut: Fünf Agenten öffnen sich in VS Code. Der Architekt misst zuerst den Ausgangswert und führt
 eine Runde durch. Danach wartet er auf dich. Dauerbetrieb startest du bei ihm mit /loop /runde
 Fragt ein Terminal beim ersten Mal, ob du dem Ordner vertraust, bestätige das: Erst dann gelten die Sperren.
 

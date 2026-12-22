@@ -397,7 +397,8 @@ def vernetzung(cfg):
     text = starte(cfg["zustand_befehl"], timeout=600)
     schreib(PROJEKT / "wissen" / "NETZ.md", text)
     m = re.search(r"Vernetzt: ([\d.]+) %", text)
-    return float(m[1]) if m else None
+    g, t = re.search(r"Gesichtet: ([\d.]+) %", text), re.search(r"Themen: (\d+)", text)
+    return {"vernetzt": float(m[1]), "gesichtet": float(g[1]) if g else 0, "themen": int(t[1]) if t else 0} if m else None
 
 
 def cmd_vergleich(_):
@@ -468,7 +469,7 @@ def cmd_runde(a):
             "breite": round(50 * sum(stand.values()) / len(stand), 1) if stand else None, "holdout_breite": bhq,
             "breite_gemessen": len(berg), "breite_besser": bbesser, "breite_schlechter": bschlechter,
             "technische_fehler": sum(bool(e.get("technisch")) for e in erg + berg), "lecks": leck, **kennzahlen(erg + berg),
-            "schwankt": [e["id"] for e in erg if e.get("schwankt")], "vernetzt": vernetzung(cfg),
+            "schwankt": [e["id"] for e in erg if e.get("schwankt")], "netz": vernetzung(cfg),
             "sorten": sorten(erg + berg, fragen + breite)}
     schreib(ERGEBNISSE / f"runde-{n:03d}.json", json.dumps({**satz, "breite_stand": stand, "ergebnisse": erg, "ergebnisse_breite": berg}, ensure_ascii=False, indent=1))
     schreib_jsonl(VERLAUF, verlauf + [satz])
@@ -511,8 +512,8 @@ def bericht(s, stopp, erg):
         z.append(f"- Quote erzeugte Fragen, geheim: {s['holdout_breite']} %")
     z += [f"- Besser: {', '.join(s['besser']) or 'keine'}", f"- Schlechter: {', '.join(s['schlechter']) or 'keine'}",
           "- Noch offen: " + (", ".join(f"{e['id']} ({e['punkte']})" for e in erg if e["punkte"] < 2) or "keine")]
-    if s.get("vernetzt") is not None:
-        z.append(f"- Vernetzt: {s['vernetzt']} % der Datensätze haben eine feste Verbindung")
+    if s.get("netz"):
+        z.append(f"- Netz: {s['netz']['themen']} Themen, {s['netz']['vernetzt']} % vernetzt, {s['netz']['gesichtet']} % gesichtet (Mittel über die Quellen)")
     z += [f"- Falsche Sicherheit: {s['falsche_sicherheit']}, Zitatfehler: {s['zitatfehler']}, "
           f"schwankend: {', '.join(s['schwankt']) or 'keine'}",
           "- Je Sorte: " + ", ".join(f"{k} {v} %" for k, v in s["sorten"].items())]
