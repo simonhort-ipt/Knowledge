@@ -1,0 +1,9 @@
+__pycache__/
+*.zip
+# Arbeitsordner gehören nicht hierher: Rohdaten, Testfragen, gebaute Netze
+*-rohdaten/
+*-pruefstand/
+*-geheim/
+.netz/
+*.jsonl
+.claude/settings.local.json
