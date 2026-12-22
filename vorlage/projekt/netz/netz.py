@@ -1,0 +1,640 @@
+#!/usr/bin/env python3
+"""Wissensnetz: ein lokales Netz aus Datensätzen und Verbindungen, in einer SQLite-Datei.
+
+  baue                          Netz aus den Rohdaten vollständig neu bauen
+  suche TEXT [--stand]          Suchen, --stand bevorzugt Neues. Filter siehe unten
+  zaehle [--gruppe FELD]        Exakt zählen
+  oeffne ID [--teile] [--ab N]  Datensatz lesen, --teile mit allen Unterteilen
+  verbinde ID [--tiefe 1-3]     Verbindungen mit Begründung zeigen
+  zustand                       Was ist verknüpft, was noch nicht?
+  stichprobe [N]                Zufällige Verbindungen zum Nachprüfen
+  ids [--ort]                   Alle IDs, optional mit Fundstelle in den Rohdaten
+
+Filter für suche und zaehle: --quelle --art --projekt --autor --von --bis --feld NAME=WERT --text
+Nur Python-Standardbibliothek. Kein Modellaufruf, nichts verlässt den Rechner.
+"""
+import argparse, hashlib, importlib.util, json, math, os, random, re, sqlite3, sys, time, unicodedata
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+HIER = Path(__file__).resolve().parent
+PROJEKT = HIER.parent
+SPEICHER = PROJEKT / ".netz"
+KLASSEN = {"massgeblich", "diskussion", "abgeleitet", "kuratiert"}
+SEITE = 6000
+SCHLUESSEL = re.compile(r"\b[A-Z][A-Z0-9_]{1,14}-\d{1,7}\b")
+URL = re.compile(r"https?://[^\s<>\"')\]]+")
+SHA = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
+STOPP = set("""der die das den dem des ein eine einer eines einem einen und oder aber ist sind war waren wird werden wurde
+wurden hat haben hatte mit von vom zu zum zur im in am an auf aus bei für fuer nach über ueber um als auch noch nur nicht was
+wer wie wo wann warum welche welcher welches wieviel viele es er sie wir ihr ich man sich dass wenn dann denn so
+the a an of to in on for and or is are was were be been with by from at as it this that what who when which how""".split())
+
+
+class Fehler(Exception):
+    pass
+
+
+def config():
+    return json.loads((PROJEKT / "team.json").read_text(encoding="utf-8-sig"))
+
+
+def ausgabe(text):
+    """EINZIGE Stelle, an der Inhalte das Netz verlassen. Hier kommt eine spätere Pseudonymisierung hin."""
+    print(text)
+
+
+def protokoll(eintrag):
+    ziel = os.environ.get("NETZ_PROTOKOLL")
+    if ziel:
+        with open(ziel, "a", encoding="utf-8") as f:
+            f.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
+
+
+def falte(s):
+    s = unicodedata.normalize("NFKD", str(s).casefold())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def zeitwert(z):
+    """ISO-Zeit nach UTC, damit Quellen mit verschiedenen Zeitzonen richtig sortiert werden."""
+    if not z:
+        return ""
+    t = datetime.fromisoformat(re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", str(z).replace("Z", "+00:00")))
+    return (t.astimezone(timezone.utc).replace(tzinfo=None) if t.tzinfo else t).isoformat(timespec="seconds")
+
+
+# ---------- Bauen ----------
+def pruefe_satz(s, quelle):
+    if not isinstance(s, dict) or not str(s.get("id", "")).startswith(quelle + ":"):
+        return "id fehlt oder beginnt nicht mit der Quelle"
+    if s.get("klasse") not in KLASSEN:
+        return "klasse ungültig"
+    if not s.get("art") or not s.get("ort"):
+        return "art oder ort fehlt"
+    if not isinstance(s.get("text"), str) or not (s["text"].strip() or s.get("titel")):
+        return "text fehlt"
+    try:
+        zeitwert(s.get("zeit")), zeitwert(s.get("geaendert"))
+    except (ValueError, TypeError):
+        return "zeit ist kein ISO-Datum"
+    return None
+
+
+def lade_adapter(quelle):
+    p = HIER / "adapter" / f"{quelle}.py"
+    if not p.exists():
+        raise Fehler(f"Adapter fehlt: netz/adapter/{quelle}.py")
+    spec = importlib.util.spec_from_file_location("adapter_" + quelle, p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def norm_url(u):
+    return re.sub(r"[?#].*$", "", u).rstrip("/.,;:").casefold()
+
+
+def norm_name(n):
+    n = re.sub(r"\s+", " ", str(n)).strip()
+    if n.count(",") == 1:
+        a, b = n.split(",")
+        n = f"{b.strip()} {a.strip()}"
+    return n.casefold()
+
+
+def baue():
+    cfg, start = config(), time.time()
+    SPEICHER.mkdir(exist_ok=True)
+    datei = SPEICHER / f"netz-{time.time_ns()}.db"
+    db = sqlite3.connect(datei)
+    try:
+        zahl = _baue(db, cfg)
+        db.commit()
+    except BaseException:
+        db.close()
+        datei.unlink(missing_ok=True)          # alter Stand bleibt gültig
+        raise
+    db.close()
+    tmp = SPEICHER / "aktuell.tmp"
+    tmp.write_text(datei.name, encoding="utf-8")
+    os.replace(tmp, SPEICHER / "aktuell")
+    for alt in SPEICHER.glob("netz-*.db"):
+        if alt != datei:
+            try:
+                alt.unlink()
+            except OSError:
+                pass                            # wird unter Windows evtl. noch gelesen
+    print(f"Gebaut in {time.time() - start:.1f} s: " + ", ".join(f"{k} {v}" for k, v in zahl.items()))
+
+
+def _baue(db, cfg):
+    db.executescript("""
+      PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+      CREATE TABLE satz(nr INTEGER PRIMARY KEY, id TEXT UNIQUE, quelle TEXT, klasse TEXT, art TEXT, titel TEXT, text TEXT,
+        ort TEXT, erstellt TEXT, zeit TEXT, sort TEXT, autor TEXT, projekt TEXT, eltern TEXT, felder TEXT);
+      CREATE TABLE kante(von TEXT, nach TEXT, art TEXT, basis TEXT, sicher INTEGER, UNIQUE(von, nach, art));
+      CREATE TABLE schluessel(wort TEXT PRIMARY KEY, id TEXT);
+      CREATE TABLE offen(von TEXT, wort TEXT, UNIQUE(von, wort));
+      CREATE TABLE abgelehnt(quelle TEXT, grund TEXT, anzahl INTEGER);
+      CREATE TABLE info(name TEXT PRIMARY KEY, wert TEXT);
+      CREATE VIRTUAL TABLE fts USING fts5(titel, text, content='satz', content_rowid='nr', tokenize='unicode61 remove_diacritics 2');
+    """)
+    saetze, ablehnung = {}, Counter()
+    for q in cfg.get("freigabe", []):
+        if q not in cfg.get("rohdaten", {}):
+            raise Fehler(f"Quelle {q} ist freigegeben, hat aber keinen Pfad unter rohdaten.")
+        ordner = (PROJEKT / cfg["rohdaten"][q]).resolve()
+        if not ordner.exists():
+            raise Fehler(f"Rohdaten für {q} nicht gefunden: {ordner}")
+        n = 0
+        for s in lade_adapter(q).lies(ordner):
+            grund = pruefe_satz(s, q) or ("id doppelt" if s["id"] in saetze else None)
+            if grund:
+                ablehnung[q, grund] += 1
+                continue
+            saetze[s["id"]] = s
+            n += 1
+        if not n:
+            raise Fehler(f"Adapter {q} lieferte keinen gültigen Datensatz. Alter Stand bleibt.")
+    if not saetze:
+        raise Fehler("Keine Quelle freigegeben (team.json, freigabe).")
+    db.executemany("INSERT INTO abgelehnt VALUES(?,?,?)", [(q, g, n) for (q, g), n in ablehnung.items()])
+
+    kanten, offen, woerter, doppelt = {}, set(), {}, set()
+
+    def kante(von, nach, art, basis, sicher=1):
+        if von != nach:
+            kanten.setdefault((von, nach, art), (basis, sicher))
+
+    # 1. Schlüssel jedes Datensatzes: eigene Kennung, Alias, Adresse
+    for i, s in saetze.items():
+        for w in [i.split(":", 1)[1], *s.get("schluessel", [])]:
+            w = norm_url(w) if w.startswith("http") else str(w).casefold()
+            if woerter.setdefault(w, i) != i:
+                doppelt.add(w)
+    for w in doppelt:                            # mehrdeutig: lieber keine Verbindung als eine falsche
+        woerter.pop(w, None)
+    projekte = {k.rsplit("-", 1)[0] for w in woerter for k in [w.upper()] if SCHLUESSEL.fullmatch(k)}
+
+    # 2. Eltern, ausdrückliche Verbindungen, Verweise im Text; Unterteile erben Felder und Projekt
+    for i, s in saetze.items():
+        if s.get("eltern"):
+            if s["eltern"] in saetze:
+                kante(i, s["eltern"], "teil_von", "Struktur der Quelle")
+            else:
+                offen.add((i, s["eltern"]))
+        for v in s.get("verbindungen", []):      # [ziel, art]
+            z = v[0] if v[0] in saetze else woerter.get(norm_url(v[0]) if v[0].startswith("http") else v[0].casefold())
+            kante(i, z, v[1], "Feld der Quelle") if z else offen.add((i, v[0]))
+        t = (s.get("titel") or "") + "\n" + s["text"]
+        for k in set(SCHLUESSEL.findall(t)):
+            z = woerter.get(k.casefold())
+            if z:
+                kante(i, z, "nennt", k)
+            elif k.rsplit("-", 1)[0] in projekte:
+                offen.add((i, k))
+        for u in set(URL.findall(t)):
+            z = woerter.get(norm_url(u))
+            if z:
+                kante(i, z, "verlinkt", norm_url(u))
+        for h in set(SHA.findall(t)):
+            z = woerter.get(h) or woerter.get(h[:12]) or woerter.get(h[:7])
+            if z and (saetze[z]["id"].split(":", 1)[1].startswith(h) or h.startswith(saetze[z]["id"].split(":", 1)[1])
+                      or h in map(str.casefold, saetze[z].get("schluessel", []))):
+                kante(i, z, "nennt", h)
+    for i, s in saetze.items():
+        kette, e = set(), s.get("eltern")
+        s["_felder"], s["_projekt"] = dict(s.get("felder") or {}), s.get("projekt") or ""
+        while e in saetze and e not in kette:
+            kette.add(e)
+            for k, v in (saetze[e].get("felder") or {}).items():
+                s["_felder"].setdefault(k, v)
+            s["_projekt"] = s["_projekt"] or saetze[e].get("projekt") or ""
+            e = saetze[e].get("eltern")
+
+    # 3. Personen: Mailadresse verbindet, ein Name allein nur wenn er eindeutig ist
+    mails, namen, anzeige = defaultdict(set), Counter(), {}
+
+    def leute(s):
+        for rolle, werte in (("verfasst", [s.get("autor")]), ("beteiligt", s.get("beteiligte") or [])):
+            for p in werte:
+                if p:
+                    p = p if isinstance(p, dict) else ({"mail": p} if "@" in p else {"name": p})
+                    yield rolle, p.get("name") or "", (p.get("mail") or "").casefold().strip()
+    for s in saetze.values():
+        for _, name, mail in leute(s):
+            if name and mail:
+                mails[norm_name(name)].add(mail)
+                anzeige.setdefault("person:" + mail, name)
+    mehrdeutig = set()
+    for i, s in saetze.items():
+        s["_autor"] = ""
+        for rolle, name, mail in leute(s):
+            treffer = mails.get(norm_name(name), set())
+            if mail:
+                pid, basis = "person:" + mail, mail
+            elif len(treffer) == 1:
+                pid, basis = "person:" + next(iter(treffer)), f"Name eindeutig: {name}"
+            else:
+                pid, basis = ("person:?" if treffer else "person:") + norm_name(name), f"nur Name: {name}"
+                if treffer:
+                    mehrdeutig.add(pid)
+            anzeige.setdefault(pid, name or mail)
+            kante(i, pid, rolle, basis)
+            if rolle == "verfasst":
+                s["_autor"] = anzeige[pid]
+
+    # 4. Ahnungen: Datensätze verschiedener Quellen mit mehreren gemeinsamen seltenen Wörtern
+    def wurzel(i):
+        gesehen = set()
+        while saetze[i].get("eltern") in saetze and i not in gesehen:
+            gesehen.add(i)
+            i = saetze[i]["eltern"]
+        return i
+    wo = defaultdict(set)
+    for i, s in saetze.items():
+        for w in set(re.findall(r"[^\W\d_]{5,}", falte((s.get("titel") or "") + " " + s["text"]))):
+            menge = wo[w]
+            if len(menge) <= 8:
+                menge.add(wurzel(i))
+    paare = defaultdict(list)
+    for w, ids in wo.items():
+        if 2 <= len(ids) <= 8 and w not in STOPP:
+            ids = sorted(ids)
+            for x in range(len(ids)):
+                for y in range(x + 1, len(ids)):
+                    if ids[x].split(":")[0] != ids[y].split(":")[0]:
+                        paare[ids[x], ids[y]].append(w)
+    fest = {frozenset(k[:2]) for k in kanten} | {frozenset((wurzel(a), wurzel(b))) for a, b, _ in kanten
+                                                 if a in saetze and b in saetze}
+    je = Counter()
+    for (a, b), ws in sorted(paare.items(), key=lambda x: (-len(x[1]), x[0])):
+        if len(ws) >= 3 and frozenset((a, b)) not in fest and je[a] < 3 and je[b] < 3:
+            je[a] += 1
+            je[b] += 1
+            kante(a, b, "vermutet", "gemeinsame seltene Wörter: " + ", ".join(sorted(ws)[:6]), 0)
+
+    db.executemany("INSERT INTO satz(id,quelle,klasse,art,titel,text,ort,erstellt,zeit,sort,autor,projekt,eltern,felder) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   [(i, i.split(":", 1)[0], s["klasse"], s["art"], s.get("titel") or "", s["text"], str(s["ort"]), str(s.get("zeit") or ""),
+                     str(s.get("geaendert") or s.get("zeit") or ""), zeitwert(s.get("geaendert") or s.get("zeit")),
+                     s["_autor"], s["_projekt"], s.get("eltern") or "", json.dumps(s["_felder"], ensure_ascii=False))
+                    for i, s in saetze.items()]
+                   + [(p, "person", "abgeleitet", "person", n, "", "aus allen Quellen", "", "", "", "", "", "", "{}")
+                      for p, n in anzeige.items()])
+    db.executemany("INSERT INTO kante VALUES(?,?,?,?,?)", [(*k, *v) for k, v in kanten.items()])
+    db.executemany("INSERT OR IGNORE INTO schluessel VALUES(?,?)", woerter.items())
+    db.executemany("INSERT INTO offen VALUES(?,?)", offen)
+    db.execute("INSERT INTO fts(fts) VALUES('rebuild')")
+    db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern);")
+    db.executemany("INSERT INTO info VALUES(?,?)", [("gebaut", datetime.now().isoformat(timespec="minutes")),
+                                                    ("mehrdeutige_personen", str(len(mehrdeutig)))])
+    return {"Datensätze": len(saetze), "Personen": len(anzeige), "Verbindungen": sum(v[1] for v in kanten.values()),
+            "Vermutungen": sum(not v[1] for v in kanten.values()), "offene Verweise": len(offen),
+            "abgelehnt": sum(ablehnung.values())}
+
+
+# ---------- Abfragen ----------
+def oeffne_db():
+    z = SPEICHER / "aktuell"
+    if not z.exists():
+        raise Fehler("Noch kein Netz gebaut. Zuerst: netz.py baue")
+    db = sqlite3.connect((SPEICHER / z.read_text(encoding="utf-8").strip()).as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def finde_id(db, i):
+    if db.execute("SELECT 1 FROM satz WHERE id=?", (i,)).fetchone():
+        return i
+    r = db.execute("SELECT id FROM schluessel WHERE wort=?", (norm_url(i) if i.startswith("http") else i.casefold(),)).fetchone()
+    if not r:
+        raise Fehler(f"Unbekannte ID: {i}")
+    return r["id"]
+
+
+def synonyme():
+    p = HIER / "synonyme.json"
+    d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    return {falte(k): [falte(x) for x in v] for k, v in d.items()}
+
+
+def begriffe(text):
+    """Jeder Begriff ist eine Liste gleichwertiger Formen."""
+    syn, aus = synonyme(), []
+    for w in re.findall(r"\w+(?:-\w+)*", text):
+        f = falte(w)
+        if f not in STOPP and w.casefold() not in STOPP and (len(f) > 1 or f.isdigit()):
+            aus.append([f, *syn.get(f, [])])
+    return aus
+
+
+def fts_wort(f):
+    stamm = f[:-2] if len(f) >= 8 else f[:-1] if len(f) >= 6 else f    # Beugung grob abfangen
+    return '"' + f.replace('"', "") + '"' if re.search(r"[\d-]", f) or len(f) < 4 else f'"{stamm}"*'
+
+
+def filter_sql(a):
+    w, p = ["s.quelle<>'person'"], []
+    for spalte in ("quelle", "art"):
+        if getattr(a, spalte):
+            w.append(f"s.{spalte}=?")
+            p.append(getattr(a, spalte))
+    if a.projekt:
+        w.append("s.projekt=? COLLATE NOCASE")
+        p.append(a.projekt)
+    if a.autor:
+        w.append("s.id IN (SELECT von FROM kante WHERE art='verfasst' AND nach IN "
+                 "(SELECT id FROM satz WHERE quelle='person' AND (titel=? COLLATE NOCASE OR id=?)))")
+        p += [a.autor, "person:" + a.autor.casefold()]
+    if a.von:
+        w.append("s.sort>=?")
+        p.append(zeitwert(a.von))
+    if a.bis:
+        w.append("s.sort<>'' AND s.sort<=?")
+        p.append(zeitwert(a.bis) if "T" in a.bis else a.bis + "T23:59:59")
+    for f in a.feld or []:
+        if "=" not in f:
+            raise Fehler("--feld braucht NAME=WERT")
+        k, v = f.split("=", 1)
+        w.append("EXISTS(SELECT 1 FROM json_each(s.felder) j LEFT JOIN json_each(CASE WHEN j.type='array' THEN j.value ELSE json_array(j.value) END) e "
+                 "WHERE j.key=? AND CAST(e.value AS TEXT)=? COLLATE NOCASE)")
+        p += [k, v]
+    if a.text:
+        fts = " AND ".join("(" + " OR ".join(map(fts_wort, g)) + ")" for g in begriffe(a.text))
+        if not fts:
+            raise Fehler("--text enthält kein suchbares Wort")
+        w.append("s.nr IN (SELECT rowid FROM fts WHERE fts MATCH ?)")
+        p.append(fts)
+    return " AND ".join(w), p
+
+
+def suche(db, a):
+    gruppen = begriffe(a.anfrage)
+    if not gruppen:
+        raise Fehler("Die Suche enthält kein suchbares Wort.")
+    wo, p = filter_sql(a)
+    fts = " OR ".join(fts_wort(f) for g in gruppen for f in g)
+    basis = "FROM fts JOIN satz s ON s.nr=fts.rowid WHERE fts MATCH ? AND " + wo
+    gesamt = db.execute("SELECT count(*) " + basis, (fts, *p)).fetchone()[0]
+    zeilen = db.execute("SELECT s.*, bm25(fts, 3.0, 1.0) AS b " + basis + " ORDER BY b LIMIT 400", (fts, *p)).fetchall()
+    neu = max((z["sort"] for z in zeilen if z["sort"]), default="")
+
+    def frische(z):
+        if not a.stand or not neu:
+            return 1.0
+        if not z["sort"]:
+            return 0.3
+        tage = (datetime.fromisoformat(neu) - datetime.fromisoformat(z["sort"])).days
+        return 0.3 + 0.7 * 0.5 ** (tage / 60)
+    satz, punkte, grund = {}, {}, {}
+    for z in zeilen:
+        t = falte(z["titel"] + " " + z["text"])
+        treffer = sum(any(f[:-2] in t if len(f) >= 8 else f in t for f in g) for g in gruppen)
+        satz[z["id"]] = z
+        punkte[z["id"]] = (treffer / len(gruppen) + 0.2 * min(1, -z["b"] / 15)) * frische(z)
+        grund[z["id"]] = f"{treffer}/{len(gruppen)} Begriffe"
+    # Aktivierung breitet sich aus: Nachbarn guter Treffer werden mitgefunden
+    beste = sorted(punkte, key=lambda i: -punkte[i])[:15]
+    for i in beste:
+        for k in db.execute("SELECT nach AS n, art, sicher FROM kante WHERE von=? UNION ALL SELECT von, art, sicher FROM kante WHERE nach=? LIMIT 60", (i, i)).fetchall():
+            grad = db.execute("SELECT count(*) FROM (SELECT 1 FROM kante WHERE nach=? OR von=? LIMIT 200)", (k["n"], k["n"])).fetchone()[0]
+            plus = punkte[i] * (0.4 if k["sicher"] else 0.12) / math.sqrt(max(1, grad))
+            if k["n"] in punkte:
+                punkte[k["n"]] += plus * 0.3
+                continue
+            z = db.execute(f"SELECT s.* FROM satz s WHERE s.id=? AND {wo}", (k["n"], *p)).fetchone()
+            if z:
+                satz[k["n"]], punkte[k["n"]] = z, plus * frische(z)
+                grund[k["n"]] = f"verbunden mit {i} ({k['art']})"
+    # Plätze je Quelle begrenzen, damit große Quellen kleine nicht verdrängen
+    reihe, je, rest, aus = sorted(punkte, key=lambda i: (-punkte[i], i)), Counter(), [], []
+    for i in reihe:
+        if je[satz[i]["quelle"]] < math.ceil(a.limit / 2):
+            je[satz[i]["quelle"]] += 1
+            aus.append(i)
+        else:
+            rest.append(i)
+    aus = sorted((aus + rest)[:a.limit] if len(aus) < a.limit else aus[:a.limit], key=lambda i: (-punkte[i], i))
+    ausgabe(f"{gesamt} Datensätze enthalten mindestens einen Begriff. Gezeigt: {len(aus)}")
+    for i in aus:
+        z = satz[i]
+        t = re.sub(r"\s+", " ", z["text"])
+        ft, pos = falte(t), 0
+        for g in gruppen:
+            q = ft.find(g[0][:-2] if len(g[0]) >= 8 else g[0])
+            if q >= 0:
+                pos = max(0, q - 60)
+                break
+        ausgabe(f"\n{i}  [{z['klasse']}, {z['art']}, {z['zeit'] or 'ohne Datum'}, {z['autor'] or '-'}]  {grund[i]}\n  {z['titel']}\n  … {t[pos:pos + 220]}")
+    protokoll({"befehl": "suche", "anfrage": a.anfrage, "treffer": gesamt, "ids": aus})
+
+
+def zaehle(db, a):
+    wo, p = filter_sql(a)
+    n = db.execute(f"SELECT count(*) FROM satz s WHERE {wo}", p).fetchone()[0]
+    filt = {k: v for k, v in vars(a).items() if v and k not in ("befehl", "limit")}
+    kennung = "zaehlung:" + hashlib.sha256(json.dumps([filt, n], sort_keys=True).encode()).hexdigest()[:10]
+    zeilen = [f"Anzahl: {n}"]
+    if a.gruppe:
+        c = Counter()
+        for z in db.execute(f"SELECT s.* FROM satz s WHERE {wo}", p):
+            w = z[a.gruppe] if a.gruppe in ("quelle", "art", "projekt", "autor", "klasse") else \
+                z["sort"][:7] if a.gruppe == "monat" else json.loads(z["felder"]).get(a.gruppe)
+            for x in w if isinstance(w, list) else [w]:
+                c[str(x) if x not in (None, "") else "(leer)"] += 1
+        zeilen += [f"{k}: {v}" for k, v in c.most_common(100)]
+    for z in db.execute(f"SELECT s.id FROM satz s WHERE {wo} ORDER BY s.sort DESC LIMIT 20", p):
+        zeilen.append("  " + z["id"])
+    text = "\n".join(zeilen)
+    ausgabe(f"{kennung}\nFilter: {json.dumps(filt, ensure_ascii=False)}\n{text}" + ("\n  …" if n > 20 else ""))
+    protokoll({"befehl": "zaehle", "id": kennung, "filter": filt, "text": text})
+
+
+def teile(db, i):
+    aus, stapel = [], [i]
+    while stapel:
+        x = stapel.pop()
+        aus.append(x)
+        stapel += [z["id"] for z in db.execute("SELECT id FROM satz WHERE eltern=? ORDER BY sort DESC, id DESC", (x,))]
+    return aus
+
+
+def oeffne(db, a):
+    i = finde_id(db, a.id)
+    ids = teile(db, i)
+    gelesen, platz, pos = [], SEITE, 0
+    alle = ids if a.teile else ids[:1]
+    for x in alle:
+        z = db.execute("SELECT * FROM satz WHERE id=?", (x,)).fetchone()
+        ende = pos + max(1, len(z["text"]))
+        if ende > a.ab and platz > 0:
+            v = max(0, a.ab - pos)
+            stueck = z["text"][v:v + platz]
+            if v == 0:
+                ausgabe(f"=== {x}  [{z['klasse']}, {z['art']}, erstellt {z['erstellt'] or '?'}, Stand {z['zeit'] or '?'}, {z['autor'] or '-'}, Projekt {z['projekt'] or '-'}]"
+                        f"\nTitel: {z['titel']}\nFelder: {z['felder']}\nFundstelle: {z['ort']}")
+            ausgabe(stueck)
+            gelesen.append([x, v, v + len(stueck)])
+            platz -= max(1, len(stueck))
+        pos = ende
+    naechste = a.ab + SEITE - platz
+    if naechste < pos:
+        ausgabe(f"\n>>> Noch nicht alles gelesen. Weiter mit: oeffne {i} {'--teile ' if a.teile else ''}--ab {naechste}")
+    if not a.teile and len(ids) > 1:
+        ausgabe(f"\n>>> Hat {len(ids) - 1} Unterteile. Alles lesen mit: oeffne {i} --teile")
+    protokoll({"befehl": "oeffne", "id": i, "gelesen": gelesen})
+
+
+def verbinde(db, a):
+    i = finde_id(db, a.id)
+    gesehen, rand, funde = {i}, [i], []
+    for stufe in range(1, a.tiefe + 1):
+        neu = []
+        for x in rand:
+            if stufe > 1 and x.startswith("person:"):
+                continue                       # Personen sind Knotenpunkte, darüber hinaus wird alles beliebig
+            for k in db.execute("""SELECT k.nach AS n, k.art, k.basis, k.sicher, '->' AS r FROM kante k WHERE k.von=?
+                                   UNION ALL SELECT k.von, k.art, k.basis, k.sicher, '<-' FROM kante k WHERE k.nach=?""", (x, x)):
+                if k["n"] not in gesehen:
+                    gesehen.add(k["n"])
+                    neu.append(k["n"])
+                    z = db.execute("SELECT * FROM satz WHERE id=?", (k["n"],)).fetchone()
+                    funde.append((stufe, -k["sicher"], z["sort"], x, k, z))
+        rand = neu
+    funde.sort(key=lambda f: f[2], reverse=True)
+    funde.sort(key=lambda f: f[:2])
+    ausgabe(f"{len(funde)} Verbindungen von {i}, gezeigt: {min(len(funde), a.limit)}")
+    for s, _, _, x, k, z in funde[:a.limit]:
+        ausgabe(f"{'  ' * (s - 1)}{x} {k['r']} {k['art']}{'' if k['sicher'] else ' (NUR VERMUTET)'} {z['id']}  [{z['zeit'] or '-'}] {z['titel'][:90]}  | {k['basis']}")
+    protokoll({"befehl": "verbinde", "id": i, "anzahl": len(funde)})
+
+
+def zustand(db, _=None):
+    q = lambda s, *p: db.execute(s, p).fetchall()
+    mit = {z[0] for z in q("SELECT von FROM kante WHERE sicher=1 AND nach NOT LIKE 'person:%' UNION SELECT nach FROM kante WHERE sicher=1")}
+    ahn = {z[0] for z in q("SELECT von FROM kante WHERE sicher=0 UNION SELECT nach FROM kante WHERE sicher=0")}
+    pers = {z[0] for z in q("SELECT von FROM kante WHERE nach LIKE 'person:%'")}
+    quelle, je = {}, defaultdict(Counter)
+    for z in q("SELECT id, quelle FROM satz WHERE quelle<>'person'"):
+        i, quelle[z["id"]] = z["id"], z["quelle"]
+        je[z["quelle"]]["fest" if i in mit else "vermutet" if i in ahn else "person" if i in pers else "allein"] += 1
+    n = len(quelle)
+    ueber = sum(1 for z in q("SELECT von, nach FROM kante WHERE sicher=1") if quelle.get(z["von"], "x") != quelle.get(z["nach"], quelle.get(z["von"], "x")))
+    aus = ["# Zustand des Netzes", "", f"Vernetzt: {100 * sum(c['fest'] for c in je.values()) / n:.1f} %",
+           f"Verbindungen zwischen verschiedenen Quellen: {ueber}", "",
+           "| Quelle | gesamt | fest verbunden | nur vermutet | nur über Person | allein |", "|---|---|---|---|---|---|"]
+    aus += [f"| {k} | {sum(c.values())} | {c['fest']} | {c['vermutet']} | {c['person']} | {c['allein']} |" for k, c in sorted(je.items())]
+    aus += ["", "## Verweise ins Leere, häufigste zuerst", ""]
+    aus += [f"- {z['wort']}: {z['n']}x, z. B. in {z['v']}" for z in q("SELECT wort, count(*) n, min(von) v FROM offen GROUP BY wort ORDER BY n DESC, wort LIMIT 15")] or ["- keine"]
+    aus += ["", "## Stärkste Vermutungen, noch ohne festen Beleg", ""]
+    aus += [f"- {z['von']} ~ {z['nach']}: {z['basis']}" for z in q("SELECT * FROM kante WHERE sicher=0 ORDER BY length(basis) DESC, von LIMIT 15")] or ["- keine"]
+    aus += ["", "## Beispiele ganz ohne Verbindung", ""]
+    aus += ["- " + i for i in sorted(set(quelle) - mit - ahn - pers)[:15]] or ["- keine"]
+    aus += ["", "## Abgelehnte Datensätze", ""]
+    aus += [f"- {z['quelle']}: {z['anzahl']}x {z['grund']}" for z in q("SELECT * FROM abgelehnt ORDER BY anzahl DESC")] or ["- keine"]
+    aus += ["", f"Mehrdeutige Personennamen: {q('SELECT wert FROM info WHERE name=?', 'mehrdeutige_personen')[0][0]}"]
+    ausgabe("\n".join(aus))
+
+
+def stichprobe(db, a):
+    alle = db.execute("SELECT * FROM kante WHERE art NOT IN ('teil_von','verfasst','beteiligt')").fetchall()
+    for k in random.sample(alle, min(a.n, len(alle))):
+        ausgabe(f"{k['von']} {k['art']} {k['nach']}  | {k['basis']}")
+
+
+# ---------- Belege prüfen (nur Code, kein Modell) ----------
+def pruefe_antwort(antwort, protokollpfad):
+    """Gibt eine Liste von Beanstandungen zurück. Leer heißt: alle Belege halten."""
+    db, eng = oeffne_db(), lambda s: re.sub(r"\s+", " ", str(s)).strip()
+    p = Path(protokollpfad)
+    log = [json.loads(z) for z in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+    gelesen, zaehlungen = defaultdict(list), {}
+    for e in log:
+        for x, v, b in e.get("gelesen", []):
+            gelesen[x].append((v, b))
+        if e["befehl"] == "zaehle":
+            zaehlungen[e["id"]] = e["text"]
+    fehler, belege = [], antwort.get("belege") or []
+    if antwort.get("gefunden") and not belege:
+        fehler.append("Antwort ohne Beleg")
+    for b in belege:
+        i, z = str(b.get("id", "")), eng(b.get("zitat", ""))
+        if i in zaehlungen:
+            if not re.search(r"(?<!\d)" + re.escape(z) + r"(?!\d)", eng(zaehlungen[i])) or not z:
+                fehler.append(f"{i}: Zahl steht nicht im Ergebnis der Zählung")
+            continue
+        s = db.execute("SELECT text, titel, felder FROM satz WHERE id=?", (i,)).fetchone()
+        if not s:
+            fehler.append(f"{i}: gibt es nicht")
+        elif i not in gelesen:
+            fehler.append(f"{i}: wurde nicht geöffnet")
+        elif len(z) < 3:
+            fehler.append(f"{i}: Zitat fehlt")
+        elif not any(z in eng(s["text"][v:e]) for v, e in gelesen[i]) and z not in eng(s["titel"]) and z not in eng(s["felder"]):
+            fehler.append(f"{i}: Zitat steht nicht im gelesenen Teil")
+    for g in antwort.get("vollstaendig_geprueft") or []:
+        try:
+            wurzel = finde_id(db, g)
+        except Fehler:
+            fehler.append(f"{g}: gibt es nicht")
+            continue
+        for x in teile(db, wurzel):
+            n = db.execute("SELECT length(text) FROM satz WHERE id=?", (x,)).fetchone()[0]
+            bis = 0
+            for v, e in sorted(gelesen.get(x, [])):
+                bis = max(bis, e) if v <= bis else bis
+            if x not in gelesen or bis < n:
+                fehler.append(f"{x}: als vollständig geprüft angegeben, aber nicht ganz gelesen")
+    if not antwort.get("gefunden") and sum(e["befehl"] in ("suche", "zaehle") for e in log) < 2:
+        fehler.append("Nicht gefunden behauptet, aber weniger als zwei Suchen ausgeführt")
+    return fehler
+
+
+def main():
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding="utf-8")
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="befehl", required=True)
+    for n in ("baue", "zustand"):
+        sub.add_parser(n)
+    for n in ("suche", "zaehle"):
+        s = sub.add_parser(n)
+        if n == "suche":
+            s.add_argument("anfrage")
+            s.add_argument("--stand", action="store_true")
+        else:
+            s.add_argument("--gruppe")
+        for f in ("quelle", "art", "projekt", "autor", "von", "bis", "text"):
+            s.add_argument("--" + f)
+        s.add_argument("--feld", action="append")
+        s.add_argument("--limit", type=int, default=12)
+    s = sub.add_parser("oeffne")
+    s.add_argument("id")
+    s.add_argument("--teile", action="store_true")
+    s.add_argument("--ab", type=int, default=0)
+    s = sub.add_parser("verbinde")
+    s.add_argument("id")
+    s.add_argument("--tiefe", type=int, default=1, choices=(1, 2, 3))
+    s.add_argument("--limit", type=int, default=40)
+    sub.add_parser("stichprobe").add_argument("n", type=int, nargs="?", default=20)
+    sub.add_parser("ids").add_argument("--ort", action="store_true")
+    a = p.parse_args()
+    try:
+        if a.befehl == "baue":
+            return baue()
+        db = oeffne_db()
+        if a.befehl == "ids":
+            for z in db.execute("SELECT id, ort FROM satz WHERE quelle<>'person' ORDER BY id"):
+                print(z["id"] + ("\t" + z["ort"] if a.ort else ""))
+            return
+        globals()[a.befehl](db, a)
+    except (Fehler, ValueError) as e:
+        print(f"FEHLER: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

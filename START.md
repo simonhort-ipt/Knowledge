@@ -1,0 +1,61 @@
+# Werkstatt für das Wissensnetz
+
+Ein neues, eigenes Projekt. Dein altes Repo und die Rohdaten werden nur gelesen, nie verändert.
+
+## Loslegen
+
+```
+python start.py
+```
+
+Der Assistent führt dich durch alles. Beim ersten Mal am besten mit den künstlichen Daten, danach ein zweites Mal mit deinen eigenen und einem anderen Projektordner.
+
+| Schritt | Was du tust | Was im Hintergrund passiert |
+|---|---|---|
+| 1 Voraussetzungen | nichts | Python, Git und Claude Code werden geprüft |
+| 2 Projekt | Ordner wählen | Neues, eigenes Projekt wird angelegt |
+| 3 Daten | Pfade zu den Datenordnern nennen, je Quelle freigeben | Nicht freigegebene Quellen werden für alle gesperrt |
+| 4 Fragen | Pfad zu den Fragen nennen | Kopie kommt in einen geschützten Ordner, das Original wird für die Agenten gesperrt |
+| 5 Anschließen | Rückfragen von Claude beantworten, Fragen durchsehen, `/exit` | Daten werden eingelesen und nachgezählt, ein Viertel der Fragen wird zufällig geheim |
+| 6 Prüfen | nichts | Jede Sperre wird ausprobiert, eine Probefrage läuft |
+
+Dann in VS Code **Strg+Umschalt+B** (Mac: Cmd+Umschalt+B). Die vier Agenten öffnen sich und die erste Runde beginnt. Dauerbetrieb startest du beim Architekten mit `/loop /runde`, am besten nach zwei begleiteten Runden.
+
+Abgebrochen? Derselbe Befehl mit dem Projektordner macht an der offenen Stelle weiter: `python start.py PROJEKTORDNER`
+
+Das neue Projekt liegt **außerhalb** dieses Repos und ist nicht mit GitHub verbunden. Rohdaten, Testfragen und das gebaute Netz bleiben auf deinem Rechner. Was die Agenten lesen, verarbeitet Claude, deshalb die Freigabe je Quelle.
+
+**Nötig sind** Python ab 3.10, Git, VS Code und Claude Code als Kommandozeile (Windows ab 2.1.234, sonst ab 2.1.224). Das VS-Code-Plugin allein bringt den Befehl `claude` nicht mit.
+
+Sind deine eigenen Fragen gelöst, meldet das der Prüfstand. Dann den Task **Neue Fragen erzeugen** ausführen und dem Architekten sagen: "Neues Fragenpaket, bitte ohne Codeänderung messen und annehmen."
+
+## So wächst das Netz
+- **Feste Verbindungen** kommen aus den Rohdaten: Kennungen, Adressen, Commits, Felder, Mailadressen. Jede trägt ihre Begründung.
+- **Vermutungen** entstehen aus gemeinsamen seltenen Wörtern. Sie helfen beim Suchen, gelten aber nie als Beleg. Findet der Analyst eine verlässliche Regel, werden daraus feste Verbindungen.
+- Gefragt wird ein Treffer, mitgefunden werden seine Nachbarn.
+- Nicht alles gehört zusammen. Ziel ist nicht 100 % vernetzt, sondern: Was zusammengehört, ist verbunden.
+
+## Wo du hinschaust
+| Datei | Inhalt |
+|---|---|
+| `wissen/STATUS.md` | Was gerade läuft und warum |
+| `wissen/MESSUNG.md` | Quote, falsche Sicherheit, Zeit und Kosten je Runde |
+| `wissen/NETZ.md` | Was verbunden ist und was noch nicht |
+| `wissen/BESTAND.md` | Was aus den Rohdaten im Netz fehlt |
+| `wissen/LEHREN.md` | Was versucht wurde und was es gebracht hat |
+
+`wissen/` liegt bewusst nicht im Git, sonst ließen sich Änderungen nicht sauber zurücknehmen.
+
+## Was eine richtige Antwort ist
+Alle Pflichtfakten stimmen, jede entscheidende Quelle ist belegt und jedes Zitat steht wörtlich in einem Datensatz, der dafür geöffnet wurde. Zahlen müssen aus dem Zählwerkzeug stammen. Deine Fragen werden je Runde zweimal gestellt, das schlechtere Ergebnis zählt.
+
+## Schalter in `team.json`
+- `freigabe`: Nur diese Quellen kommen ins Netz und dürfen von den Sessions gelesen werden.
+- `folgerung_pruefen`: Ein zweiter Claude-Aufruf prüft, ob die Aussage wirklich aus dem Zitat folgt. Kostet mehr, daher zuerst aus.
+- `wiederholungen`, `parallel`, `breite_pro_runde`, `paket_groesse`: Kosten und Gründlichkeit.
+
+## Grenzen
+- Der Code prüft, ob ein Zitat echt ist und gelesen wurde. Ob die Aussage daraus folgt, prüft er nur mit eingeschaltetem `folgerung_pruefen`, und auch das ist ein Modellurteil.
+- Der Wächter ersetzt keine Zugriffsrechte. Bei Shell-Befehlen der Werkstatt-Sessions prüft er nur den Befehlstext.
+- Fragensteller, Gegenprüfer und Analyst lesen Rohdaten freigegebener Quellen direkt. Eine spätere Pseudonymisierung in `ausgabe()` von `netz.py` deckt sie nicht ab.
+- Der Loop endet nach sieben Tagen. Rechner und Terminals müssen anbleiben. Pausiert der Nachrichtenaustausch, in der Session "weiter" tippen.
