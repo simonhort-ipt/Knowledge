@@ -20,7 +20,7 @@ Filter für suche und zaehle: --quelle --art --projekt --autor --feld NAME=WERT 
   --von --bis (letzte Änderung) --angelegt-von --angelegt-bis (Entstehung). Gruppen auch: monat, angelegt
 Nur Python-Standardbibliothek. Kein Modellaufruf, nichts verlässt den Rechner.
 """
-import argparse, hashlib, heapq, importlib.util, json, math, os, random, re, sqlite3, sys, time, unicodedata
+import argparse, hashlib, heapq, importlib.util, json, math, os, random, re, sqlite3, sys, time, traceback, unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -118,6 +118,22 @@ def norm_name(n):
     return n.casefold()
 
 
+GELESEN = None                                    # während des Bauens: alle geöffneten Dateien
+
+
+def _merke(ereignis, werte):
+    if GELESEN is not None and ereignis in ("open", "sqlite3.connect") and werte and isinstance(werte[0], (str, os.PathLike)):
+        GELESEN.add(os.path.normcase(os.path.abspath(os.fspath(werte[0]))))
+
+
+def ungelesen(quelle, ordner):
+    """Dateien, die kein Adapter geöffnet hat: So fallen neue Exporte auf, die niemand liest."""
+    if ordner.is_file():
+        return []
+    return [f"{quelle}: {p.relative_to(ordner).as_posix()}" for p in sorted(ordner.rglob("*"))
+            if p.is_file() and not any(t.startswith(".") for t in p.relative_to(ordner).parts) and os.path.normcase(os.path.abspath(p)) not in GELESEN]
+
+
 def baue():
     cfg, start = config(), time.time()
     SPEICHER.mkdir(exist_ok=True)
@@ -156,7 +172,11 @@ def _baue(db, cfg):
       CREATE VIRTUAL TABLE fts USING fts5(titel, text, content='satz', content_rowid='nr', tokenize='unicode61 remove_diacritics 2');
       CREATE VIRTUAL TABLE zusammenhang USING fts5(bezug, davor, sammelstelle, tokenize='unicode61 remove_diacritics 2');
     """)
-    saetze, ablehnung = {}, Counter()
+    global GELESEN
+    saetze, ablehnung, liegen = {}, Counter(), []
+    if GELESEN is None:
+        sys.addaudithook(_merke)                 # lässt sich nicht entfernen, merkt aber nur, solange GELESEN gesetzt ist
+    GELESEN = set()
     for q in cfg.get("freigabe", []):
         if q not in cfg.get("rohdaten", {}):
             raise Fehler(f"Quelle {q} ist freigegeben, hat aber keinen Pfad unter rohdaten.")
@@ -173,6 +193,10 @@ def _baue(db, cfg):
             n += 1
         if not n:
             raise Fehler(f"Adapter {q} lieferte keinen gültigen Datensatz. Alter Stand bleibt.")
+        liegen += ungelesen(q, ordner)
+    if liegen:
+        db.execute("INSERT INTO info VALUES('ungelesen', ?)", (json.dumps(liegen, ensure_ascii=False),))
+        print(f"Nicht gelesen: {len(liegen)} Dateien, z. B. " + ", ".join(liegen[:3]))
     if not saetze:
         raise Fehler("Keine Quelle freigegeben (team.json, freigabe).")
     db.executemany("INSERT INTO abgelehnt VALUES(?,?,?)", [(q, g, n) for (q, g), n in ablehnung.items()])
@@ -966,6 +990,10 @@ def zustand(db, _=None):
     gross = q("SELECT eltern, count(*) n FROM satz WHERE eltern IN (SELECT id FROM satz WHERE einheit<>'') GROUP BY eltern HAVING n>1000 ORDER BY n DESC LIMIT 10")
     if gross:
         aus += ["", "## Sehr große Einheiten: Sammelstelle (dann im Adapter `behaelter: True`) oder wirklich ein Dokument?", ""] + [f"- {z['eltern']}: {z['n']} Unterteile" for z in gross]
+    liegen = q("SELECT wert FROM info WHERE name='ungelesen'")
+    if liegen:
+        liegen = json.loads(liegen[0]["wert"])
+        aus += ["", f"## Dateien, die kein Adapter liest: {len(liegen)}. Neuer Export oder Anhang?", ""] + [f"- {x}" for x in liegen[:20]]
     aus += ["", "## Verweise ins Leere, häufigste zuerst", ""]
     aus += [f"- {z['wort']}: {z['n']}x, z. B. in {z['v']}" for z in q("SELECT wort, count(*) n, min(von) v FROM offen GROUP BY wort ORDER BY n DESC, wort LIMIT 15")] or ["- keine"]
     aus += ["", "## Stärkste Vermutungen, noch ohne festen Beleg", ""]
@@ -1095,7 +1123,12 @@ def main():
             return
         globals()[a.befehl](db, a)
     except (Fehler, ValueError) as e:
-        print(f"FEHLER: {e}", file=sys.stderr)
+        stelle = ""
+        if not isinstance(e, Fehler):              # sonst steht nur da, was, aber nicht wo
+            for f in traceback.extract_tb(e.__traceback__):
+                if Path(f.filename).parent.name == "adapter":
+                    stelle = f"{type(e).__name__} im Adapter {Path(f.filename).stem}, Zeile {f.lineno}: "
+        print(f"FEHLER: {stelle}{e}", file=sys.stderr)
         sys.exit(1)
 
 

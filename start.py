@@ -96,7 +96,17 @@ class Einrichtung:
     def daten(self):
         cfg = lies(self.team)
         if cfg["rohdaten"]:
+            orte = [Path(p).resolve() for p in cfg["rohdaten"].values()]
+            if self.p_daten and not any(in_(o, self.p_daten) for o in orte):
+                raise Stopp("Dieses Projekt arbeitet schon mit anderen Daten, vielleicht der Demo. Nimm für deine Daten einen neuen Projektordner:\n"
+                            f'python "{HIER / "start.py"}" "{self.ziel}-eigene" --daten "{self.p_daten}"' + (f' --fragen "{self.p_fragen}"' if self.p_fragen else ""))
             print("Schon angegeben: " + ", ".join(cfg["rohdaten"]))
+            eltern = [o.parent for o in orte]
+            neu = sorted(x.name for e in {e for e in eltern if eltern.count(e) > 1} for x in e.iterdir()
+                         if x.is_dir() and not x.name.startswith(".") and x not in orte)
+            if neu:
+                print("Diese Ordner gehören zu keiner Quelle und werden nicht gelesen: " + ", ".join(neu[:10])
+                      + "\nNeue Exporte bitte in den Ordner ihrer Quelle legen.")
             return
         if self.p_daten:
             return self.daten_aus_pfad(cfg)
@@ -159,8 +169,13 @@ class Einrichtung:
         print("\nFreigabe: Freigegebene Inhalte verarbeitet Claude. Für heikle Quellen (Chats, Mails, Termine, Transkripte, Notizen)\n"
               "brauchst du die Zustimmung von IT und Datenschutz. Alles andere bleibt für jeden Agenten gesperrt.")
         while True:
-            a = frage("Freigeben (Kurznamen mit Komma, alle)", ", ".join(vorschlag)).casefold()
-            frei = list(quellen) if a == "alle" else list(dict.fromkeys(x.strip() for x in a.split(",") if x.strip()))
+            a = frage("Freigeben (Kurznamen mit Komma, alle, oder: alle außer x, y)", ", ".join(vorschlag)).casefold()
+            ausser = re.match(r"alle au(?:ß|ss)er\s+(.+)", a)
+            weg = [x.strip() for x in ausser[1].split(",") if x.strip()] if ausser else []
+            if [x for x in weg if x not in quellen]:
+                print("  Unbekannt: " + ", ".join(x for x in weg if x not in quellen))
+                continue
+            frei = [q for q in quellen if q not in weg] if a == "alle" or ausser else list(dict.fromkeys(x.strip() for x in a.split(",") if x.strip()))
             fremd = [x for x in frei if x not in quellen]
             if frei and not fremd:
                 break
@@ -247,7 +262,10 @@ class Einrichtung:
             self.sitzung("einrichter", "einrichten", fehler)
             fehler = self.fehler()
         ok, t = self.python("netz/netz.py", "zustand")
-        print("Daten angeschlossen. " + (re.search(r"Vernetzt: .*", t) or [""])[0])
+        print("Daten angeschlossen. " + (re.search(r"Vernetzt: .*", t) or [""])[0] + "\nEin niedriger Wert ist am Anfang normal, er steigt mit den Themen, die der Entdecker findet.")
+        liegen = re.search(r"Dateien, die kein Adapter liest: (\d+)", t)
+        if liegen:
+            print(f"Achtung: {liegen[1]} Dateien liest niemand. Bei Bildern und Anhängen ist das in Ordnung, bei neuen Exporten nicht. Liste: python netz/netz.py zustand")
         fehler = self.fehler_fragen()
         while fehler:
             print("\nJetzt bereitet eine zweite, getrennte Session deine Fragen auf. Sie zeigt dir nur unklare Fälle und eine Stichprobe.\n\nOffen: " + fehler + "\n")
@@ -366,6 +384,9 @@ def voraussetzungen():
         m = re.search(r"(\d+)\.(\d+)\.(\d+)", subprocess.run([*c, "--version"], capture_output=True, encoding="utf-8", errors="replace").stdout or "")
         if m and tuple(map(int, m.groups())) < MINDEST:
             fehlt.append(f"Claude Code ab {'.'.join(map(str, MINDEST))}, du hast {m[0]}. Aktualisieren mit: claude update")
+        t = subprocess.run([*c, "auth", "status"], capture_output=True, encoding="utf-8", errors="replace").stdout or ""
+        if '"loggedIn": false' in t and '"apiProvider": "firstParty"' in t:      # andere Zugänge der Firma prüft erst die Probefrage
+            fehlt.append("Anmeldung bei Claude Code: claude starten, mit dem Konto deines Arbeitgebers anmelden, /exit eingeben")
     if fehlt:
         raise Stopp("Es fehlt noch:\n- " + "\n- ".join(fehlt))
     print("Python, Git und Claude Code sind da.")
@@ -414,7 +435,8 @@ def main():
     except (Stopp, KeyboardInterrupt) as x:
         print(f"\n{x or 'Abgebrochen.'}")
         if e and (e.ziel / "netz/netz.py").exists():
-            print(f'\nWeitermachen: python "{HIER / "start.py"}" "{e.ziel}"')
+            rest = "".join(f' --{n} "{w}"' for n, w in (("daten", a.daten), ("fragen", a.fragen), ("altes-repo", a.altes_repo)) if w and "anderen Daten" not in str(x))
+            print(f'\nWeitermachen: python "{HIER / "start.py"}" "{e.ziel}"{rest}\nHakt es: HILFE.md')
         sys.exit(1)
 
 

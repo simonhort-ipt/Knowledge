@@ -319,6 +319,9 @@ def pruefe_protokoll(cfg):
 
 
 def sauberer_stand():
+    if [z[3:] for z in git("status", "--porcelain", "--", ".", ":(exclude)wissen").splitlines()] == ["team.json"]:
+        git("add", "team.json")                    # Einstellungen ändert nur der Nutzer, kein Agent darf das
+        git("commit", "-qm", "Einstellungen geändert")
     if git("status", "--porcelain", "--", ".", ":(exclude)wissen").strip():
         raise Abbruch("Im Projekt liegen nicht committete Änderungen. Der Bauer muss erst committen.")
     return git("rev-parse", "--short", "HEAD").strip()
@@ -372,9 +375,11 @@ def cmd_teilen(a):
         raise Abbruch("Fragen sind schon aufgeteilt. Eine zweite Aufteilung würde geheime Fragen verraten.")
     quelle = Path(a.datei).resolve()
     alle = lies_jsonl(quelle)
+    if not alle:
+        raise Abbruch("Die Fragen sind noch nicht aufbereitet.")
     pruefe_fragen(alle, quelle.name)
     if len(alle) < 8:
-        raise Abbruch("Mindestens 8 Fragen nötig.")
+        raise Abbruch(f"Mindestens 8 Fragen nötig, aufbereitet sind {len(alle)}.")
     if a.nur_pruefen:
         print(f"OK: {len(alle)} Fragen gültig.")
         return
@@ -480,12 +485,12 @@ def schaetzung(n, verlauf):
 
 def cmd_runde(a):
     cfg, fragen = config(), lies_jsonl(FRAGEN)
-    if os.environ.get("CLAUDECODE") and not waechter_wach("pruefer", time.time() - 120):
+    if os.environ.get("CLAUDECODE") and not a.nur_schaetzen and not waechter_wach("pruefer", time.time() - 120):
         raise Abbruch(OHNE_WAECHTER)
     pruefe_fragen(fragen, "fragen.jsonl")
     if not fragen:
         raise Abbruch("Keine Fragen vorhanden.")
-    commit = sauberer_stand()
+    commit = None if a.nur_schaetzen else sauberer_stand()
     if cfg.get("index_befehl") and not a.nur_schaetzen:
         print("Baue Index neu auf ...", flush=True)
         starte(cfg["index_befehl"], timeout=cfg.get("index_timeout_sekunden", 3600))

@@ -7,6 +7,9 @@ for s in (sys.stdin, sys.stdout):
 if sys.argv[1] == "--version":
     print("9.9.9 (Attrappe)")
     sys.exit()
+if sys.argv[1] == "auth":
+    print('{"loggedIn": true}')
+    sys.exit()
 befehl = next((x for x in sys.argv if x.startswith("/") and not Path(x).exists()), "")
 projekt, demo = Path.cwd(), Path(__file__).resolve().parent.parent / "vorlage/demo"
 pruef = projekt.parent / (projekt.name + "-pruefstand")

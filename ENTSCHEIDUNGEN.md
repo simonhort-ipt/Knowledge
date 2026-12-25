@@ -38,6 +38,7 @@ Alles mit **künstlichen Daten**. Auf echten Daten kann es deutlich anders ausse
   Die acht Fragen waren der Anlass der Änderung, der Gewinn ist deshalb eher zu hoch gemessen. Drei der acht blieben unzuverlässig.
 - **Schwankung:** Dieselbe Frage kann einmal richtig und einmal falsch beantwortet werden. Unterschiede von ein oder zwei Fragen sind kein Fortschritt.
 - **Verbrauch:** rund 40.000 Tokens je Antwort, 200.000 bis 230.000 je Auftrag eines Agenten.
+- **Generalprobe:** Ein Helfer nur mit Download und Anleitung kam bis zur Probefrage (die hier an der fehlenden Anmeldung scheitern musste). Neun Stolperstellen gefunden und behoben, darunter: Neue Exporte wurden still übersehen.
 - **Sperren:** mit echtem Claude Code unter Linux und Windows gegen einen Ersatz-Server geprüft (`tests/echtes_claude.py`).
 
 ## Noch nicht geprüft

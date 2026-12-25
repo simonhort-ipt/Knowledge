@@ -32,7 +32,15 @@ def version(*befehl):
     return m[0] if m else "unbekannt"
 
 
-def bauen(ziel):
+def anmeldung():
+    try:
+        t = subprocess.run([shutil.which("claude") or "claude", "auth", "status"], capture_output=True, encoding="utf-8", errors="replace", timeout=60).stdout or ""
+    except (OSError, subprocess.TimeoutExpired):
+        return "Anmeldung unbekannt"
+    return "NICHT angemeldet" if '"loggedIn": false' in t else "angemeldet" if '"loggedIn": true' in t else "Anmeldung unbekannt"
+
+
+def bauen(ziel, namen):
     """Baut das Netz und nennt bei Fehlern nur Fehlerart und Codestelle, nie die Meldung selbst."""
     env = {**os.environ, "PYTHONUTF8": "1", "NETZ_SPERRE": str(ziel), "PYTHONPATH": str(ziel / ".claude/sperre")}
     try:
@@ -42,8 +50,11 @@ def bauen(ziel):
     if r.returncode == 0:
         return "gelingt"
     stellen = [f"{Path(d).name}:{z}" for d, z in re.findall(r'File "([^"]+)", line (\d+)', r.stderr) if Path(d).name in ("netz.py", "zerlegen.py", "confluence.py")]
-    if re.search(r'File "[^"]*adapter', r.stderr):
-        stellen.append("in einem Adapter")
+    stellen += [f"Adapter von {namen.get(d, 'unbekannter Quelle')}, Zeile {z}" for d, z in re.findall(r'File "[^"]*adapter[\\\\/]([^"\\\\/]+)\.py", line (\d+)', r.stderr)]
+    stellen += [f"Adapter von {n} liefert nichts Gültiges" for q, n in namen.items() if f"Adapter {q} lieferte keinen" in r.stderr + r.stdout]
+    kurz = re.search(r"FEHLER: (\w+) im Adapter (\w+), Zeile (\d+)", r.stderr)
+    if kurz:
+        return f"scheitert mit Code {r.returncode}, {kurz[1]}, Adapter von {namen.get(kurz[2], 'unbekannter Quelle')}, Zeile {kurz[3]}"
     art = re.findall(r"^([A-Za-z_.]*(?:Error|Exception|Interrupt|Lesesperre))\b", r.stderr, re.M)
     return f"scheitert mit Code {r.returncode}, {art[-1] if art else 'Meldung des Werkzeugs'}, {', '.join(stellen[-4:]) or 'ohne Codestelle'}"
 
@@ -57,7 +68,7 @@ def main():
     cfg = lies(ziel / "team.json", {})
     print(f"# Diagnose Wissensnetz-Werkstatt {VERSION}\n")
     print(f"System: {sys.platform}, Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, Git {version('git', '--version')}, "
-          f"Claude Code {version('claude', '--version')}, VS Code {version('code', '--version')}")
+          f"Claude Code {version('claude', '--version')} ({anmeldung()}), VS Code {version('code', '--version')}")
     if not isinstance(cfg, dict):
         sys.exit(f"team.json: {cfg}")
     namen = {q: f"Quelle {n}" for n, q in enumerate(cfg.get("rohdaten", {}), 1)}
@@ -66,7 +77,9 @@ def main():
         frei = q in cfg.get("freigabe", [])
         print(f"- {n}: {'freigegeben' if frei else 'gesperrt'}, Ordner {'da' if Path(cfg['rohdaten'][q]).is_dir() else 'FEHLT'}"
               + (f", Adapter {'da' if (ziel / 'netz/adapter' / f'{q}.py').exists() else 'FEHLT'}" if frei else ""))
-    print(f"\nNetz bauen: {bauen(ziel)}")
+    print(f"\nNetz bauen: {(bau := bauen(ziel, namen))}")
+    if bau != "gelingt":
+        print("Die folgenden Zahlen sind vom letzten gelungenen Stand:")
     try:
         datei = ziel / ".netz" / (ziel / ".netz/aktuell").read_text(encoding="utf-8").strip()
         db = sqlite3.connect(f"{datei.as_uri()}?mode=ro", uri=True)
@@ -74,6 +87,8 @@ def main():
             print(f"- {namen.get(q, 'Themen' if q == 'thema' else 'weitere')}: {k} Datensätze")
         print("- Verbindungen: {}, abgelehnt: {}".format(db.execute("SELECT count(*) FROM kante").fetchone()[0],
                                                           db.execute("SELECT coalesce(sum(anzahl), 0) FROM abgelehnt").fetchone()[0]))
+        n = db.execute("SELECT wert FROM info WHERE name='ungelesen'").fetchone()
+        print(f"- Dateien, die kein Adapter liest: {len(json.loads(n[0])) if n else 0}")
         db.close()
     except (OSError, sqlite3.Error) as e:
         print(f"- Netz nicht lesbar ({type(e).__name__})")

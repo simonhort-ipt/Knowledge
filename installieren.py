@@ -76,7 +76,7 @@ def main():
         sys.exit(f"Abbruch, nichts geändert: settings.local.json, tasks.json oder team.json ist kein reines JSON ({e}).\n"
                  "Kommentare entfernen und erneut starten.")
 
-    behalten = []
+    behalten, ersetzt = [], []
     for wurzel, nach in ((VORLAGE / "projekt", ziel), (VORLAGE / "pruefstand", pruef)):
         for q in wurzel.rglob("*"):
             if q.is_file() and "__pycache__" not in q.parts:
@@ -89,6 +89,7 @@ def main():
                             behalten.append(str(z))
                         continue
                     shutil.copyfile(z, z.with_name(z.name + ".alt"))
+                    ersetzt.append(z)
                 z.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(q, z)
     for o in (geheim, ziel / "wissen/auftraege", ziel / "wissen/berichte", ziel / "netz/adapter"):
@@ -163,6 +164,10 @@ def main():
         if not fertig:
             print("Bitte einmal selbst committen: git add -A, dann git commit -m start (Git-Name fehlt vermutlich).")
 
+    if ersetzt:
+        print("Ersetzt, dein bisheriger Stand liegt als .alt daneben:\n" + "\n".join(f"  {z}" for z in ersetzt)
+              + "\nHat der Bauer daran etwas verbessert, ist das jetzt nicht mehr aktiv. Claude im Werkzeugordner bitten, es wieder einzubauen."
+              + f"\nDanach: python start.py \"{ziel}\"")
     print(f"Fertig.\n  Projekt:    {ziel}\n  Prüfstand:  {pruef}\n  Geheim:     {geheim}")
     if behalten:
         print("Schon vorhanden und unverändert gelassen (neue Version einspielen mit --aktualisieren):\n  " + "\n  ".join(behalten))

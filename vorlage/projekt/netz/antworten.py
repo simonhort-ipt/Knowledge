@@ -4,7 +4,7 @@
   python netz/antworten.py "Was wurde zu X entschieden?"     lesbare Antwort
   echo '{"frage": "..."}' | python netz/antworten.py          JSON für den Prüfstand
 """
-import json, os, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,18 +18,32 @@ Antworte nur mit JSON: {"folgt": [true oder false je Eintrag, gleiche Reihenfolg
 """
 
 
+def grund(r):
+    """Macht aus der Fehlerausgabe von Claude Code einen kurzen, lesbaren Grund."""
+    t = (r.stderr or "").strip()
+    try:
+        t = str(json.loads(r.stdout).get("result") or "") or t
+    except (ValueError, AttributeError):
+        t = t or (r.stdout or "").strip()
+    if re.search(r"/login|logged in|signed in|sign in|API key", t, re.I):
+        return "Claude Code ist nicht angemeldet. Im Terminal claude starten, anmelden, /exit eingeben, dann denselben Befehl noch einmal."
+    if re.search(r"usage limit|rate limit|limit reached|hit your .*limit", t, re.I):
+        return "Das Kontingent ist aufgebraucht. Später mit demselben Befehl weitermachen. " + t[-200:]
+    return t[-400:]
+
+
 def rufe(befehl, text, env, cfg, cwd):
     prog = sys.executable if befehl[0] in ("python", "python3") else (shutil.which(befehl[0]) or befehl[0])
     r = subprocess.run([prog, *befehl[1:]], input=text, capture_output=True, encoding="utf-8", errors="replace",
                        cwd=str(cwd), env=env, timeout=cfg.get("modell_timeout_sekunden", 600))
     if r.returncode:
-        sys.exit("Modellaufruf gescheitert: " + (r.stderr or r.stdout).strip()[-400:])
+        sys.exit("Modellaufruf gescheitert: " + grund(r))
     roh, kosten, tokens = r.stdout, 0.0, 0
     try:                                         # Hülle von --output-format json
         h = json.loads(roh)
         if isinstance(h, dict) and "result" in h:
             if h.get("is_error"):
-                sys.exit("Modellaufruf gescheitert: " + str(h["result"])[-400:])
+                sys.exit("Modellaufruf gescheitert: " + grund(r))
             roh, kosten = str(h["result"]), float(h.get("total_cost_usd") or 0)
             tokens = sum(int(v) for k, v in (h.get("usage") or {}).items() if k.endswith("_tokens") and isinstance(v, int))
     except ValueError:

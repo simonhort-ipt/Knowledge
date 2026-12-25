@@ -266,7 +266,7 @@ class Assistent(unittest.TestCase):
             (b / "fragen.json").write_text(json.dumps(list(welt.fragen())), encoding="utf-8")
             start = [sys.executable, WURZEL / "start.py", b / "Netz", "--daten", b / "daten", "--fragen", b / "fragen.json"]
             u = {"WERKSTATT_CLAUDE": json.dumps([sys.executable, ATTRAPPE])}
-            r = lauf(*start, cwd=b, eingabe="\nn\n", **u)
+            r = lauf(*start, cwd=b, eingabe="alle außer chat\nn\n", **u)
             cfg = json.loads((b / "Netz/team.json").read_text(encoding="utf-8"))
             self.assertNotIn("chat", cfg["freigabe"], r.stdout + r.stderr)
             self.assertIn("jira", cfg["freigabe"])
@@ -290,8 +290,29 @@ class Assistent(unittest.TestCase):
             adapter.write_text("def lies(ordner):\n    raise ValueError('GEHEIMER INHALT')\n    yield\n", encoding="utf-8")
             d2 = lauf(sys.executable, WURZEL / "diagnose.py", b / "Netz", cwd=b)
             self.assertIn("scheitert", d2.stdout, d2.stderr)
+            self.assertIn("ValueError, Adapter von Quelle", d2.stdout)
+            self.assertIn("vom letzten gelungenen Stand", d2.stdout)
             for verboten in ("GEHEIMER", "jira", "chat", str(b), b.name, *(f["frage"] for f in welt.fragen())):
                 self.assertNotIn(verboten, d.stdout + d2.stdout + d2.stderr)
+
+            # Neuer Export, den kein Adapter liest, und fremde Daten fallen auf
+            shutil.copyfile(WURZEL / "vorlage/demo/adapter/jira.py", adapter)
+            (b / "daten/jira/2027").mkdir()
+            (b / "daten/jira/2027/neu.json").write_text("[]", encoding="utf-8")
+            (b / "daten/jira_neu").mkdir()
+            r = lauf(sys.executable, WURZEL / "start.py", b / "Netz", cwd=b, **u)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("1 Dateien liest niemand", r.stdout)
+            self.assertIn("werden nicht gelesen: jira_neu", r.stdout)
+            (b / "andere").mkdir()
+            r = lauf(sys.executable, WURZEL / "start.py", b / "Netz", "--daten", b / "andere", cwd=b, **u)
+            self.assertIn("arbeitet schon mit anderen Daten", r.stdout)
+            # Einstellungen darf der Nutzer ändern, ohne zu committen
+            cfg = json.loads((b / "Netz/team.json").read_text(encoding="utf-8"))
+            (b / "Netz/team.json").write_text(json.dumps({**cfg, "parallel": 1}), encoding="utf-8")
+            r = lauf(sys.executable, b / "Netz-pruefstand/pruefstand.py", "runde", cwd=b / "Netz")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(lauf("git", "status", "--porcelain", cwd=b / "Netz").stdout, "")
 
     def test_warnt_vor_cloud_ordner(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
