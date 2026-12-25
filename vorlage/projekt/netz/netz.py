@@ -16,7 +16,8 @@
   stichprobe [N]                Zufällige Verbindungen zum Nachprüfen
   ids [--ort] [--zufall N]      Alle IDs oder N zufällige, gleichmäßig je Quelle, optional mit Fundstelle
 
-Filter für suche und zaehle: --quelle --art --projekt --autor --von --bis --feld NAME=WERT --text
+Filter für suche und zaehle: --quelle --art --projekt --autor --feld NAME=WERT --text
+  --von --bis (letzte Änderung) --angelegt-von --angelegt-bis (Entstehung). Gruppen auch: monat, angelegt
 Nur Python-Standardbibliothek. Kein Modellaufruf, nichts verlässt den Rechner.
 """
 import argparse, hashlib, heapq, importlib.util, json, math, os, random, re, sqlite3, sys, time, unicodedata
@@ -101,7 +102,8 @@ def lade_adapter(quelle):
 
 
 def norm_url(u):
-    return re.sub(r"[?#].*$", "", u).rstrip("/.,;:").casefold()
+    seite = re.search(r"[?&]pageId=(\d+)", u, re.I)      # alte Confluence-Adressen unterscheiden sich nur darin
+    return re.sub(r"[?#].*$", "", u).rstrip("/.,;:").casefold() + (f"?pageid={seite[1]}" if seite else "")
 
 
 def norm_name(n):
@@ -141,7 +143,7 @@ def _baue(db, cfg):
     db.executescript("""
       PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
       CREATE TABLE satz(nr INTEGER PRIMARY KEY, id TEXT UNIQUE, quelle TEXT, klasse TEXT, art TEXT, titel TEXT,
-        ort TEXT, erstellt TEXT, zeit TEXT, sort TEXT, autor TEXT, projekt TEXT, eltern TEXT, einheit TEXT, felder TEXT, text TEXT);
+        ort TEXT, erstellt TEXT, zeit TEXT, sort TEXT, anlage TEXT, autor TEXT, projekt TEXT, eltern TEXT, einheit TEXT, felder TEXT, text TEXT);
       CREATE TABLE kante(von TEXT, nach TEXT, art TEXT, basis TEXT, sicher INTEGER, UNIQUE(von, nach, art));
       CREATE TABLE schluessel(wort TEXT PRIMARY KEY, id TEXT);
       CREATE TABLE offen(von TEXT, wort TEXT, UNIQUE(von, wort));
@@ -338,21 +340,24 @@ def _baue(db, cfg):
             je[b] += 1
             kante(a, b, "vermutet", "gemeinsame seltene Wörter: " + ", ".join(sorted(ws)[:6]), 0)
 
-    db.executemany("INSERT INTO satz(id,quelle,klasse,art,titel,text,ort,erstellt,zeit,sort,autor,projekt,eltern,felder,einheit) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    db.executemany("INSERT INTO satz(id,quelle,klasse,art,titel,text,ort,erstellt,zeit,sort,anlage,autor,projekt,eltern,felder,einheit) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    [(i, i.split(":", 1)[0], s["klasse"], s["art"], s.get("titel") or "", s["text"], str(s["ort"]), str(s.get("zeit") or ""),
                      str(s.get("geaendert") or s.get("zeit") or ""), zeitwert(s.get("geaendert") or s.get("zeit")),
-                     s["_autor"], s["_projekt"], s.get("eltern") or "", json.dumps(s["_felder"], ensure_ascii=False),
+                     str(s.get("zeit") or "")[:19].replace(" ", "T"), s["_autor"], s["_projekt"], s.get("eltern") or "", json.dumps(s["_felder"], ensure_ascii=False),
                      "" if s.get("behaelter") else einheit(i))
                     for i, s in saetze.items()]
-                   + [(p, "person", "abgeleitet", "person", n, "", "aus allen Quellen", "", "", "", "", "", "", "{}", "")
+                   + [(p, "person", "abgeleitet", "person", n, "", "aus allen Quellen", "", "", "", "", "", "", "", "{}", "")
                       for p, n in anzeige.items()]
                    + [(t, "thema", "abgeleitet", th["art"], th["name"], th["worum"] + "\nAuch genannt: " + ", ".join(th["namen"]), "netz/themen.json",
-                       "", "", "", "", "", "", json.dumps({"namen": th["namen"]}, ensure_ascii=False), "") for t, th in themen.items()])
+                       "", "", "", "", "", "", "", json.dumps({"namen": th["namen"]}, ensure_ascii=False), "") for t, th in themen.items()])
     db.executemany("INSERT INTO kante VALUES(?,?,?,?,?)", [(*k, *v) for k, v in kanten.items()])
     db.executemany("INSERT OR IGNORE INTO schluessel VALUES(?,?)", woerter.items())
     db.executemany("INSERT INTO offen VALUES(?,?)", offen)
     db.execute("INSERT INTO fts(fts) VALUES('rebuild')")
+    # Wortschatz der Daten: damit die Suche zusammengesetzte Wörter zerlegen und umgekehrt finden kann
+    db.executescript("CREATE VIRTUAL TABLE temp.v USING fts5vocab(main, fts, row); CREATE TABLE wort(w TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID;"
+                     "INSERT INTO wort SELECT term, doc FROM temp.v WHERE length(term) BETWEEN 4 AND 60 AND term GLOB '[a-zäöüß]*' AND term NOT GLOB '*[0-9]*'; DROP TABLE temp.v;")
     db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern, sort);")
     db.executemany("INSERT INTO info VALUES(?,?)", [("gebaut", datetime.now().isoformat(timespec="minutes")),
                                                     ("mehrdeutige_personen", str(len(mehrdeutig)))])
@@ -366,6 +371,16 @@ THEMENARTEN = {"projekt", "initiative", "aufgabe", "verbesserung", "entscheidung
 
 def lade_themen(saetze, gespraech, ablehnung):
     """Ein Thema gilt nur mit zwei wörtlichen Belegen aus verschiedenen Stellen. Ungeprüftes kommt nicht ins Netz."""
+    def stelle(i):
+        """Zwei Abschnitte einer Seite oder zwei Sätze eines Meetings sind eine Stelle, nicht zwei."""
+        gesehen = set()
+        while i not in gespraech and i not in gesehen:
+            gesehen.add(i)
+            e = saetze[i].get("eltern")
+            if e not in saetze or saetze[e].get("behaelter"):
+                break
+            i = e
+        return gespraech.get(i, i)
     p, eng, gut = HIER / "themen.json", lambda s: re.sub(r"\s+", " ", str(s)).strip(), {}
     if not p.exists():
         return gut
@@ -385,7 +400,7 @@ def lade_themen(saetze, gespraech, ablehnung):
             grund = "Name fehlt, ist zu kurz oder doppelt"
         elif t.get("art") not in THEMENARTEN or not eng(t.get("worum", "")):
             grund = "art oder worum fehlt"
-        elif len({gespraech.get(b["id"], b["id"]) for b in belege}) < 2:
+        elif len({stelle(b["id"]) for b in belege}) < 2:
             grund = "weniger als zwei wörtliche Belege aus verschiedenen Stellen"
         if grund:
             ablehnung["thema", f"{name or '?'}: {grund}"] += 1
@@ -419,8 +434,42 @@ def synonyme():
     return {falte(k): [falte(x) for x in v] for k, v in d.items()}
 
 
-def begriffe(text, themen=()):
-    """Jeder Begriff ist eine Liste gleichwertiger Formen. Nennt die Frage ein Thema, zählen auch dessen andere Namen."""
+def zerlegt(db, f):
+    """Zusammengesetzte Wörter: Freigabeprozess findet auch "Prozess zur Freigabe", Zertifikate auch Gerätezertifikat."""
+    if len(f) < 5 or not f.isalpha():
+        return []
+    def stamm(w):                                 # Erneuerung und Erneuern, Verteilung und Verteilserver
+        kurz = re.sub(r"(ungen|ung|en|er|es|e|n|s)$", "", w)
+        return kurz if len(kurz) >= 4 else w
+    anfang = lambda s: db.execute("SELECT sum(n) FROM wort WHERE w >= ? AND w < ? AND length(w) <= ?", (s, s + "\uffff", len(s) + 4)).fetchone()[0] or 0
+    aus, bestes, halb = [], 0, []
+    for i in range(4, len(f) - 3) if len(f) >= 9 else ():
+        rechts = f[i:]
+        for links in {f[:i], f[:i - 2] if f[i - 2:i] in ("es", "en") else f[:i - 1] if f[i - 1] in "sn" else f[:i]}:
+            if len(links) < 4 or len(stamm(rechts)) < 4:
+                continue
+            l_, r_ = anfang(links), anfang(stamm(rechts))
+            wert = min(l_, r_)
+            halb += [(len(x), x) for x, y in ((links, l_), (stamm(rechts), r_)) if y and len(x) >= 6]
+            if wert and (len(links) * len(rechts), wert) > (bestes, 0):
+                aus, bestes = [(links, stamm(rechts))], len(links) * len(rechts)
+    if halb and not (aus and db.execute("SELECT 1 FROM fts WHERE fts MATCH ? LIMIT 1", (fts_wort(aus[0]),)).fetchone()):
+        aus = [(max(halb)[1],)]                    # beide Teile zusammen gibt es nirgends: wenigstens der längere bekannte
+    # ... und Wörter der Daten, in denen das gesuchte Wort hinten steckt
+    aus += [z[0] for z in db.execute("SELECT w FROM wort WHERE w LIKE ? AND w NOT LIKE ? ORDER BY n DESC LIMIT 12", (f"%{stamm(f)}%", f"{stamm(f)}%"))
+            if len(z[0]) - z[0].rfind(stamm(f)) <= len(f) + 2]
+    return aus
+
+
+def steckt(f, t):
+    if isinstance(f, tuple):
+        return all(x in t for x in f)
+    return (f[:-2] if len(f) >= 8 else f) in t
+
+
+def begriffe(text, themen=(), db=None):
+    """Jeder Begriff ist eine Liste gleichwertiger Formen. Nennt die Frage ein Thema, zählen auch dessen andere Namen.
+    Mit db kommen zerlegte Wörter dazu, nur zum Suchen: Gezählt wird immer das genannte Wort."""
     syn, aus = synonyme(), []
     for namen in themen:
         text = re.sub(r"\b" + re.escape(namen[0]) + r"\b", " ", text, flags=re.I)
@@ -428,11 +477,13 @@ def begriffe(text, themen=()):
     for w in re.findall(r"\w+(?:-\w+)*", text):
         f = falte(w)
         if f not in STOPP and w.casefold() not in STOPP and (len(f) > 1 or f.isdigit()):
-            aus.append([f, *syn.get(f, [])])
+            aus.append([f, *syn.get(f, []), *(zerlegt(db, f) if db else [])])
     return aus
 
 
 def fts_wort(f):
+    if isinstance(f, tuple):
+        return "(" + " AND ".join(f'"{x}"*' for x in f) + ")"
     stamm = f[:-2] if len(f) >= 8 else f[:-1] if len(f) >= 6 else f    # Beugung grob abfangen
     return '"' + f.replace('"', "") + '"' if re.search(r"[\d-]", f) or len(f) < 4 else f'"{stamm}"*'
 
@@ -456,6 +507,11 @@ def filter_sql(a):
     if a.bis:
         w.append("s.sort<>'' AND s.sort<=?")
         p.append(zeitwert(a.bis) if "T" in a.bis else a.bis + "T23:59:59")
+    for name, op in (("angelegt_von", ">="), ("angelegt_bis", "<=")):
+        w_ = getattr(a, name, None)
+        if w_:
+            w.append(f"s.anlage<>'' AND s.anlage{op}?")
+            p.append(w_ if "T" in w_ else w_ + ("" if op == ">=" else "T23:59:59"))
     for f in a.feld or []:
         if "=" not in f:
             raise Fehler("--feld braucht NAME=WERT")
@@ -486,7 +542,7 @@ def themen_in(db, text):
 
 def suche(db, a):
     gemeint = themen_in(db, a.anfrage)
-    gruppen = begriffe(a.anfrage, gemeint.values())
+    gruppen = begriffe(a.anfrage, gemeint.values(), db)
     if not gruppen:
         raise Fehler("Die Suche enthält kein suchbares Wort.")
     wo, p = filter_sql(a)
@@ -513,19 +569,20 @@ def suche(db, a):
         teil = nummern[i:i + 500]
         zeilen += db.execute(f"SELECT * FROM satz WHERE nr IN ({','.join('?' * len(teil))})", teil).fetchall()
     bestes = min(wahl.values(), default=-1) or -1      # bm25 ist negativ, kleiner ist besser
-    neu = max((z["sort"] for z in zeilen if z["sort"]), default="")
+    # Termine und falsche Daten in der Zukunft sollen nicht bestimmen, was als neu gilt
+    neu = min(max((z["sort"] for z in zeilen if z["sort"]), default=""), datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds"))
 
     def frische(z):
         if not a.stand or not neu:
             return 1.0
         if not z["sort"]:
             return 0.3
-        tage = (datetime.fromisoformat(neu) - datetime.fromisoformat(z["sort"])).days
+        tage = max(0, (datetime.fromisoformat(neu) - datetime.fromisoformat(z["sort"])).days)
         return 0.3 + 0.7 * 0.5 ** (tage / 60)
     satz, punkte, grund = {}, {}, {}
     for z in zeilen:
         t = falte(z["titel"] + " " + z["text"])
-        treffer = sum(any(f[:-2] in t if len(f) >= 8 else f in t for f in g) for g in gruppen)
+        treffer = sum(any(steckt(f, t) for f in g) for g in gruppen)
         satz[z["id"]] = z
         punkte[z["id"]] = (treffer / len(gruppen) + 0.4 * wahl[z["nr"]] / bestes) * frische(z)
         grund[z["id"]] = f"{treffer}/{len(gruppen)} Begriffe"
@@ -564,7 +621,8 @@ def suche(db, a):
                 je_einheit[e] += 1
                 aus.append(i)
     aus.sort(key=lambda i: (-punkte[i], i))
-    ausgabe(f"{gesamt} Datensätze enthalten mindestens einen Begriff. Gezeigt: {len(aus)}")
+    ausgabe(f"{gesamt} Datensätze enthalten mindestens einen Begriff. Gezeigt: {len(aus)}, auch verbundene ohne eigenen Treffer"
+            + ("" if any(punkte[i] and grund[i].startswith(f"{len(gruppen)}/") for i in aus) or len(gruppen) < 3 else ". Kein Treffer enthält alle Begriffe: kürzer oder anders formulieren"))
     for i in aus:
         z = satz[i]
         t = re.sub(r"\s+", " ", z["text"])
@@ -575,7 +633,24 @@ def suche(db, a):
                 pos = max(0, q - 60)
                 break
         ausgabe(f"\n{i}  [{z['klasse']}, {z['art']}, {z['zeit'] or 'ohne Datum'}, {z['autor'] or '-'}]  {grund[i]}{'  WEGWEISER, kein Beleg: weiter mit thema' if z['quelle'] == 'thema' else ''}\n  {z['titel']}\n  … {t[pos:pos + 220]}")
+    if not gesamt and any((a.quelle, a.art, a.projekt, a.feld)):
+        ausgabe(hinweis_null(db, a))
     protokoll({"befehl": "suche", "anfrage": a.anfrage, "treffer": gesamt, "ids": aus})
+
+
+def hinweis_null(db, a):
+    """Eine 0 kann heißen: gibt es nicht. Oder: Filter falsch geschrieben. Deshalb zeigen, was es gibt."""
+    aus = ["Null Treffer. Vor der Antwort prüfen, ob die Filter stimmen:"]
+    for s in ("quelle", "art"):
+        aus.append(f"  {s}: " + ", ".join(z[0] for z in db.execute(f"SELECT {s} FROM satz WHERE quelle NOT IN ('person','thema') GROUP BY {s} ORDER BY count(*) DESC LIMIT 25")))
+    wo, p = ("WHERE quelle=?", [a.quelle]) if a.quelle else ("", [])
+    aus.append("  feld: " + ", ".join(z[0] for z in db.execute(f"SELECT j.key FROM (SELECT felder FROM satz {wo} ORDER BY random() LIMIT 3000) s, json_each(s.felder) j GROUP BY j.key LIMIT 40", p)))
+    for f in a.feld or []:
+        k = f.split("=", 1)[0]
+        werte = [str(z[0]) for z in db.execute("SELECT j.value FROM satz s, json_each(s.felder) j WHERE j.key=? AND j.type<>'array' GROUP BY j.value ORDER BY count(*) DESC LIMIT 15", (k,))]
+        if werte:
+            aus.append(f"  Werte von {k}: " + ", ".join(werte))
+    return "\n".join(aus)
 
 
 def zaehle(db, a):
@@ -590,13 +665,21 @@ def zaehle(db, a):
         c = Counter()
         for z in db.execute(f"SELECT s.* FROM satz s WHERE {wo}", p):
             w = z[a.gruppe] if a.gruppe in ("quelle", "art", "projekt", "autor", "klasse") else \
-                z["sort"][:7] if a.gruppe == "monat" else json.loads(z["felder"]).get(a.gruppe)
+                z["sort"][:7] if a.gruppe == "monat" else z["anlage"][:7] if a.gruppe == "angelegt" else json.loads(z["felder"]).get(a.gruppe)
             for x in w if isinstance(w, list) else [w]:
                 c[str(x) if x not in (None, "") else "(leer)"] += 1
         zeilen += [f"{k}: {v}" for k, v in c.most_common(100)]
+    if not a.art and n:                          # Kommentare erben die Felder ihres Tickets: sonst zählt man sie versehentlich mit
+        arten = db.execute(f"SELECT s.art, count(*) c FROM satz s WHERE {wo} GROUP BY s.art ORDER BY c DESC", p).fetchall()
+        if len(arten) > 1:
+            zeilen.append("Achtung, verschiedene Arten: " + ", ".join(f"{z['art']} {z['c']}" for z in arten) + ". Mit --art eingrenzen.")
     text = "\n".join(zeilen)                     # nur Ergebnisse, keine IDs: sonst "belegt" eine ID zufällig eine Zahl
     beispiele = "".join("\n  " + z["id"] for z in db.execute(f"SELECT s.id FROM satz s WHERE {wo} ORDER BY s.sort DESC LIMIT 20", p))
     ausgabe(f"{kennung}\nFilter: {json.dumps(filt, ensure_ascii=False)}\n{text}{beispiele}" + ("\n  …" if n > 20 else ""))
+    if not n:
+        ausgabe(hinweis_null(db, a))
+    elif a.von or a.bis:
+        ausgabe("Hinweis: --von/--bis meint die letzte Änderung. Für \"angelegt\" oder \"erstellt\" gibt es --angelegt-von und --angelegt-bis.")
     protokoll({"befehl": "zaehle", "id": kennung, "filter": filt, "text": text})
 
 
@@ -912,6 +995,8 @@ def main():
         else:
             s.add_argument("--gruppe")
         for f in ("quelle", "art", "projekt", "autor", "von", "bis", "text"):
+            s.add_argument("--" + f)
+        for f in ("angelegt-von", "angelegt-bis"):
             s.add_argument("--" + f)
         s.add_argument("--feld", action="append")
         s.add_argument("--limit", type=int, default=12)

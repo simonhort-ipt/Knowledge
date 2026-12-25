@@ -120,5 +120,24 @@ class Leser(unittest.TestCase):
         self.assertEqual(self.lies(z, felder={"text": "inhalt_roh"})["wiki:1#anfang"]["text"], "Hallo Welt")
 
 
+
+class VersionenUndKommentare(unittest.TestCase):
+    def test_neueste_version_und_eingebettete_kommentare(self):
+        import tempfile
+        from confluence import lies_confluence
+        def seite(v, wann, text, **k):
+            return {"id": "7", "type": "page", "title": "T", "version": {"number": v, "when": wann}, "body": {"storage": {"value": f"<p>{text}</p>"}}, **k}
+        alt = seite(2, "2026-04-01T10:00:00Z", "365 Tage gültig")
+        neu = seite(3, "2026-05-01T10:00:00Z", "90 Tage gültig", comments=[{"id": "71", "body": {"storage": {"value": "<p>Passt so</p>"}}}])
+        for reihe in ((alt, neu), (neu, alt)):
+            with tempfile.TemporaryDirectory() as t:
+                Path(t, "p.jsonl").write_text("\n".join(json.dumps(x) for x in reihe), encoding="utf-8")
+                d = list(lies_confluence(t))
+            texte = " ".join(x["text"] for x in d)
+            self.assertIn("90 Tage", texte)
+            self.assertNotIn("365 Tage", texte)
+            self.assertEqual([(x["id"], x["eltern"]) for x in d if x["art"] == "kommentar"], [("confluence:kommentar/71", "confluence:7")])
+
+
 if __name__ == "__main__":
     unittest.main()

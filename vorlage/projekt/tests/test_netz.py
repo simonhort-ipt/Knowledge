@@ -27,6 +27,7 @@ THEMEN = [
     {"name": "Morgenlicht", "art": "initiative", "worum": "Bessere Übergabe.", "namen": ["Pumpenpflege"],
      "belege": [{"id": "chat:5", "zitat": "Morgenlicht startet"}, {"id": "chat:7", "zitat": "neue Übergabe läuft"}]},
     {"name": "Erfunden", "art": "projekt", "worum": "x", "belege": [{"id": "chat:5", "zitat": "steht nicht da"}, {"id": "chat:7", "zitat": "neue Übergabe läuft"}]},
+    {"name": "Nur eine Seite", "art": "projekt", "worum": "x", "belege": [{"id": "jira:AB-1", "zitat": "Pumpe Alt"}, {"id": "jira:AB-1/k", "zitat": "Lang Lang Lang"}]},
     {"name": "Einseitig", "art": "projekt", "worum": "x", "belege": [{"id": "chat:5", "zitat": "Morgenlicht startet"}, {"id": "chat:6", "zitat": "Super, machen wir"}]}]
 
 
@@ -73,6 +74,21 @@ class Netz(unittest.TestCase):
 
     def kanten(self, von):
         return {(k["art"], k["nach"]) for k in self.db.execute("SELECT * FROM kante WHERE von=? AND sicher=1", (von,))}
+
+    def test_anlage_und_aenderung_getrennt_und_arten_gemeldet(self):
+        t = self.ruf("zaehle", "--quelle", "jira", "--angelegt-von", "2026-01-02", "--angelegt-bis", "2026-01-03")
+        self.assertIn("Anzahl: 2", t)
+        self.assertIn("kommentar 1", t)                      # Kommentare werden gesondert gemeldet
+        self.assertIn("ticket", self.ruf("zaehle", "--art", "bug"))
+
+    def test_zusammengesetzte_woerter(self):
+        self.assertIn("chat:7", self.ruf("suche", "Übergabestart"))      # nur ein Teil bekannt
+        self.assertIn("chat:3", self.ruf("suche", "Pumpenprüfung"))
+        self.assertNotIn("Anzahl: 1", self.ruf("zaehle", "--text", "Pumpenprüfung"))      # Zählen bleibt wörtlich
+
+    def test_alte_confluence_adressen_bleiben_verschieden(self):
+        self.assertNotEqual(netz.norm_url("https://w/x.action?pageId=1&a=2"), netz.norm_url("https://w/x.action?pageId=2"))
+        self.assertEqual(netz.norm_url("https://t/AB-1?x=2"), "https://t/ab-1")
 
     def test_verbindungen_aus_adresse_und_feld(self):
         self.assertIn(("verlinkt", "jira:AB-1"), self.kanten("chat:1"))

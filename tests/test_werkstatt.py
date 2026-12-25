@@ -98,6 +98,9 @@ class Werkstatt(unittest.TestCase):
         self.assertEqual(stufe([], ["wiki:1#2", "chat:2"], ["chat:2"]), "belegen")
         self.assertEqual(stufe([], ["wiki:1#2", "chat:2"], ["wiki:1#2", "chat:2"]), "antwort")
         self.assertEqual(stufe(["wiki:10", "chat:1"], [], []), "suche")
+        for text, soll in (("Vom 01.10. bis 31.10.2026 waren es 11", False), ("Es sind 10.", True), ("Es sind 10 Fehler", True), ("AB-10 um 10:30", False),
+                           ("Am 10. Mai", False), ("Stand 2026-10-01: 110", False), ("10,5 Tage", False)):
+            self.assertEqual(pruefstand.enthaelt(text, "10"), soll, text)
 
     def test_code_des_bauers_liest_beim_messen_keine_fragen(self):
         f = self.p / "netz/antworten.py"

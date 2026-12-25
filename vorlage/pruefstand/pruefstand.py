@@ -106,9 +106,18 @@ def norm(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def reine_zahl(v):
+    return bool(re.fullmatch(r"\d+", str(v).strip()))
+
+
 def enthaelt(text, fakt):
     """Fakt als ganzes Wort: PROJ-1 trifft nicht PROJ-12. Liste = gleichwertige Schreibweisen."""
     for v in (fakt if isinstance(fakt, list) else [fakt]):
+        if reine_zahl(v):                          # "10" darf nicht im Datum 01.10. oder in einer Kennung gefunden werden
+            text_ = re.sub(r"\b\d{4}-\d\d(-\d\d)?(T[\d:]+)?\b|\b\d{1,2}\.\s?\d{1,2}\.(\s?\d{2,4})?|\b\d{1,2}:\d\d\b|\b\d{1,2}\.\s?(?=[^\W\d_])|\w+-\d+", " ", str(text))
+            if re.search(r"(?<![\w.,])" + re.escape(norm(v)) + r"(?![\w]|[.,]\d)", norm(text_)):
+                return True
+            continue
         if re.search(r"(?<!\w)" + re.escape(norm(v)) + r"(?!\w)", norm(text)):
             return True
     return False
@@ -185,7 +194,9 @@ def bewerte(f, cfg, befehl="antwort_befehl"):
     treffer = [enthaelt(a["antwort"], p) for p in f["pflichtfakten"]]
     if cfg.get("richter_befehl"):
         u = richte(f, a["antwort"], cfg)
-        treffer = [t or r for t, r in zip(treffer, u["fakten"])]
+        # Bei bloßen Zahlen entscheidet der Richter: "11, davon 10 offen" enthält die 10, ist aber falsch
+        treffer = [r if all(map(reine_zahl, p if isinstance(p, list) else [p])) else t or r
+                   for t, r, p in zip(treffer, u["fakten"], f["pflichtfakten"])]
         if u["widerspruch"]:
             e["falsch_sicher"] = True
             e["grund"] = "Widerspruch zur Musterantwort: " + str(u.get("begruendung", ""))

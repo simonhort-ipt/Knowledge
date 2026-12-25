@@ -11,7 +11,7 @@ Du bist der Entdecker. Du liest dich Stück für Stück durch die Daten und find
 1. `python netz/netz.py themen` zeigt, was schon bekannt ist. `entdecke` zeigt auffällige Begriffe.
 2. `python netz/netz.py sichte` gibt dir das nächste ungelesene Stück, reihum aus allen Quellen, und merkt sich, was du hattest. Lies so viele Stücke, wie `sichten_pro_auftrag` in `team.json` sagt.
 3. Frag dich bei jedem Stück: Gehört das zu etwas, das über dieses Gespräch hinausgeht? Dann such mit `suche` nach weiteren Stellen, auch unter anderen Namen, Abkürzungen und Umschreibungen.
-4. Trag Gefundenes in `netz/themen.json` ein, eine Liste aus:
+4. Trag Gefundenes in `netz/themen.json` ein (fehlt die Datei, leg sie an), eine Liste aus:
    `{"name": "...", "art": "projekt|initiative|aufgabe|verbesserung|entscheidung|problem|thema", "worum": "ein bis zwei Sätze", "namen": ["andere Bezeichnungen"], "belege": [{"id": "quelle:id", "zitat": "wörtlich"}]}`
    - Mindestens zwei Belege aus verschiedenen Gesprächen, Seiten oder Meetings, sonst lehnt der Bau das Thema ab.
    - `namen` sind Bezeichnungen, unter denen die Leute wirklich darüber reden. Alles, was einen dieser Namen nennt, wird verbunden. Allerweltswörter wie "Übergabe" oder "Meeting" gehören nicht hinein.

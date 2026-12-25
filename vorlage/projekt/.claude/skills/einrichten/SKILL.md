@@ -21,14 +21,15 @@ Rohdaten und altes Repo sind nur lesbar. An `rohdaten`, `freigabe` und `gesperrt
    `"confluence"` ist der Kurzname der Quelle. Falsch erkannte Felder korrigierst du mit `felder={...}`. Prüf Seiten mit möglichem Textverlust und Kommentare ohne Seite einzeln und erklär dem Nutzer, was du gefunden hast. Das Zählskript zählt hier nur Seiten (`quelle:ID`) und Kommentare (`quelle:kommentar/ID`).
    **Andere lange Texte** wie Notizen: `from zerlegen import zerlege`.
    Mehrere Snapshots derselben Quelle: alle lesen, je ID den neuesten Stand nehmen, nichts verlieren, was in neueren Snapshots fehlt.
-   Trag in `team.json` unter `nicht_sichten` rein technische Quellen ein, die niemand wie Text liest, etwa Commits und Builds.
+   Trag in `team.json` unter `nicht_sichten` rein technische Quellen ein, die niemand wie Text liest, etwa Commits und Builds. Der Eintrag gilt für die ganze Quelle: Enthält sie auch Lesenswertes wie beschriebene Pull Requests, bleibt sie drin.
+   `zeit` ist die Entstehung, `geaendert` die letzte Änderung. Kennt eine Quelle nur den Tag, reicht der Tag. Die Reihenfolge ergibt sich dann aus der Lieferung.
 2. **Bauen.** `python netz/netz.py baue`, dann `zustand`. Kein Datensatz darf wegen eines Adapterfehlers abgelehnt werden. Zeig dem Nutzer je Quelle Anzahl und Zeitraum und frag, ob das stimmen kann.
-3. **Zählskript.** Schreib `PRUEFSTAND/rohbestand.py`. Es liest die Rohdateien der freigegebenen Quellen direkt, ohne Code aus `netz/`, und gibt je Datensatz eine Zeile `quelle:id` aus. Trag in `team.json` ein: `"rohbestand_befehl": ["python", "../PROJEKT-pruefstand/rohbestand.py"]`.
+3. **Zählskript.** Schreib `PRUEFSTAND/rohbestand.py`. Es liest die Rohdateien der freigegebenen Quellen direkt, ohne Code aus `netz/`, und gibt je Datensatz eine Zeile `quelle:id` aus. Bei Texten, die der Zerleger teilt, zählst du die ganze Datei oder Seite. Trag in `team.json` ein: `"rohbestand_befehl": ["python", "../PROJEKT-pruefstand/rohbestand.py"]`.
 4. **Fragen.** Die Fragen des Nutzers liegen in `PRUEFSTAND/eingang/`. Schreib daraus `PRUEFSTAND/alle.jsonl`, eine Frage pro Zeile:
    `{"id": "F01", "sorte": "stand", "frage": "...", "musterantwort": "...", "pflichtfakten": ["PROJ-12", ["12.03.2026", "Mitte März"]], "quellen": ["jira:PROJ-12", ["chat:1", "chat:2"]]}`
    - `sorte`: vorhaben, fakt, verknuepfung, vergleich, bewertung, stand, zaehlung oder nicht_vorhanden.
    - `pflichtfakten`: 1 bis 5 Angaben, ohne die die Antwort falsch wäre, nur aus der Musterantwort. Eine innere Liste sind gleichwertige Schreibweisen.
-   - `quellen`: die entscheidenden Belege. Alle müssen in der Antwort belegt sein, bei einer inneren Liste genügt einer. Zeiger auf Rohdaten übersetzt du mit `python netz/netz.py ids --ort`. Bei Zählungen leer lassen.
+   - `quellen`: die entscheidenden Belege. Alle müssen in der Antwort belegt sein, bei einer inneren Liste genügt einer. Widersprechen sich alte und neue Quelle, zählt nur die gültige. Zeiger auf Rohdaten übersetzt du mit `python netz/netz.py ids --ort`. Bei Zählungen leer lassen.
    - Fragen ohne Antwort in den Daten: `"beantwortbar": false`, ohne Musterantwort. Gibt es keine, schlag dem Nutzer 3 vor.
    - Fragen zu nicht freigegebenen Quellen lässt du weg und nennst ihre Anzahl.
 5. **Durchsehen.** Zeig dem Nutzer nur, was er wirklich entscheiden muss: Fragen ohne gefundene Quelle, mit mehreren möglichen Quellen, mit unklaren Pflichtfakten oder mit einer Musterantwort, der die Daten widersprechen. Höchstens 5 auf einmal, je mit deinem Vorschlag. Danach 5 zufällige unauffällige Fragen mit Pflichtfakten und Quellen als Stichprobe. Ist darin ein Fehler, sieh alle gleichartigen noch einmal durch.

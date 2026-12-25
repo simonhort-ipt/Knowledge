@@ -23,7 +23,7 @@ if sys.argv[1].startswith("/einrichten"):         # spielt die Einrichtungs-Sess
 text = sys.stdin.read()
 if sys.argv[1] == "richter":
     d = json.loads(text.split("\n\n", 1)[1])
-    print(json.dumps({"fakten": [False] * len(d["pflichtfakten"]), "widerspruch": False}))
+    print(json.dumps({"fakten": [any(re.search(rf"(?<!\w){re.escape(x)}(?!\w)", d["antwort"]) for x in (p if isinstance(p, list) else [p])) for p in d["pflichtfakten"]], "widerspruch": False}))
     sys.exit()
 frage, zweiter = re.search(r"Frage: (.*)", text)[1], "Beanstandet" in text
 

@@ -105,10 +105,23 @@ def person(w, mail=None):
     return {"name": str(w), "mail": str(mail or "")} if w else None
 
 
+def mit_kommentaren(quelle):
+    """Manche Auszüge legen Kommentare in die Seite hinein. Sie werden wie eigene Zeilen behandelt."""
+    for datei, n, d in quelle:
+        yield datei, n, d
+        if not isinstance(d, dict):
+            continue
+        for k in filter(None, (hole(d, p) for p in ("comments", "comments.results", "children.comment.results", "kommentare"))):
+            for nr, c in enumerate(k if isinstance(k, list) else [], 1):
+                if isinstance(c, dict):
+                    seite = d.get("id") or d.get("page_id") or d.get("pageId")
+                    yield datei, n, {"id": f"{seite}-{nr}", **c, "type": "comment", "page_id": seite}
+
+
 def sammle(ordner, felder=None):
     """Seiten und Kommentare, je Kennung der neueste Stand über alle Snapshots."""
     f, seiten, kommentare, uebergangen = Leser(felder), {}, {}, Counter()
-    for datei, n, d in zeilen(ordner):
+    for datei, n, d in mit_kommentaren(zeilen(ordner)):
         if not isinstance(d, dict):
             uebergangen["keine Objekte"] += 1
             continue
@@ -149,6 +162,7 @@ def saetze(ordner, quelle, felder=None, bericht=None):
     for kennung, s in seiten.items():
         reihe = s["zeilen"]
         ganz = [z for a, z in reihe if not a]
+        ganz.sort(key=lambda z: z["stand"], reverse=True)      # mehrere Versionen in einer Datei: die neueste gilt
         teile = [z for a, z in reihe if a]
         kopfzeile = (ganz or teile)[0]
         d, pid = kopfzeile["d"], f"{quelle}:{kennung}"

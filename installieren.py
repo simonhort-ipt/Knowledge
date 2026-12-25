@@ -114,6 +114,7 @@ def main():
         "allow": [f"Bash(python ../{pruef.name}/pruefstand.py *)", f"Bash(python3 ../{pruef.name}/pruefstand.py *)",
                   f"PowerShell(python ../{pruef.name}/pruefstand.py *)",
                   "Bash(python netz/netz.py *)", "Bash(python3 netz/netz.py *)", "PowerShell(python netz/netz.py *)",
+                  "Bash(python netz/confluence.py *)", "Bash(python3 netz/confluence.py *)", "PowerShell(python netz/confluence.py *)",
                   "Bash(python -m unittest *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git revert *)"],
         "deny": [f"Read({regelpfad(geheim)}/**)", "Bash(git push *)", "PowerShell(git push *)"],
     }.items():
