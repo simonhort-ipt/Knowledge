@@ -47,6 +47,9 @@ def antworte(antwort, belege, gefunden=True, ganz=()):
     sys.exit()
 
 
+d = {"cwd": str(projekt), "tool_name": "Bash", "agent_type": "antworter", "tool_input": {"command": "python netz/netz.py themen"}}
+if not (projekt / "ohne_waechter").exists():      # Claude Code ruft den Wächter vor jedem Werkzeug auf
+    subprocess.run([sys.executable, ".claude/hooks/waechter.py"], input=json.dumps(d), capture_output=True, encoding="utf-8")
 netz("suche", frage)
 netz("suche", frage, "--stand")
 if "aktuell" in frage:

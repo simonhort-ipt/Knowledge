@@ -327,7 +327,7 @@ class Einrichtung:
         if r.returncode and self.lauf("git", "status", "--porcelain").stdout.strip():
             raise Stopp("Git konnte nicht speichern. Meist fehlt der Name: git config --global user.name \"Dein Name\" und "
                         "git config --global user.email \"du@firma\"\n" + r.stderr.strip()[-300:])
-        print("\nEine Probefrage mit dem echten Claude, das dauert ein bis zwei Minuten ...")
+        print("\nEine Probefrage mit dem echten Claude. Dabei prüfe ich auch, ob Claude Code die Sperren wirklich lädt. Das dauert ein bis zwei Minuten ...")
         ok, t = self.stand("pruefen")
         if not ok:
             raise Stopp("Die Probefrage klappt noch nicht.\n" + t[-800:])

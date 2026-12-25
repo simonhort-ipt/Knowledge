@@ -352,9 +352,12 @@ def cmd_pruefen(_):
             raise Abbruch(f"Rohdaten nicht gefunden: {s}")
     if not cfg.get("snapshots"):
         raise Abbruch("In team.json ist keine Quelle freigegeben.")
+    start = time.time()
     e = bewerte(fragen[0], cfg)
     if e.get("technisch"):
         raise Abbruch("Probefrage gescheitert. " + e["grund"])
+    if not waechter_wach("antworter", start):
+        raise Abbruch(OHNE_WAECHTER)
     pruefe_protokoll(cfg)
     print(f"OK: {len(fragen)} Übungsfragen, {len(geheim)} geheime Fragen. Probefrage {e['id']}: {e['punkte']} von 2 Punkten.")
     l = lecks(cfg)
@@ -448,8 +451,20 @@ def cmd_vergleich(_):
     print(json.dumps(satz, ensure_ascii=False, indent=1))
 
 
+def waechter_wach(rolle, seit):
+    z = PROJEKT / ".netz" / "waechter" / rolle
+    return z.exists() and z.stat().st_mtime >= seit - 2
+
+
+OHNE_WAECHTER = ("Claude Code lädt den Wächter nicht, die Sperren wirken also nicht. Nichts wurde gemessen. Mögliche Gründe: Dem Ordner "
+                 "wurde noch nicht vertraut (einmal 'claude' im Projektordner starten und bestätigen), oder eine Vorgabe der Firma lässt "
+                 "eigene Hooks nicht zu (disableAllHooks, allowManagedHooksOnly). Das kann nur die IT ändern.")
+
+
 def cmd_runde(a):
     cfg, fragen = config(), lies_jsonl(FRAGEN)
+    if os.environ.get("CLAUDECODE") and not waechter_wach("pruefer", time.time() - 120):
+        raise Abbruch(OHNE_WAECHTER)
     pruefe_fragen(fragen, "fragen.jsonl")
     if not fragen:
         raise Abbruch("Keine Fragen vorhanden.")

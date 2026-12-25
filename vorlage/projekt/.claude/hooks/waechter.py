@@ -148,6 +148,13 @@ def main():
     cwd = Path(d.get("cwd") or projekt)
     if rolle not in (*ERLAUBT, "bauer"):
         rolle = ""
+    if rolle:                                       # Lebenszeichen: Prüfstand und Assistent sehen daran, dass Claude Code den Wächter lädt
+        try:
+            z = projekt / ".netz" / "waechter"
+            z.mkdir(parents=True, exist_ok=True)
+            (z / rolle).write_text("", encoding="utf-8")
+        except OSError:
+            pass
     if rolle and (tool.startswith("mcp__") or tool in ("WebFetch", "WebSearch")):
         nein("Die Werkstatt arbeitet nur mit den lokalen, freigegebenen Daten. Internet und Konnektoren sind gesperrt.")
     if rolle and tool in ("Agent", "Task", "Workflow"):

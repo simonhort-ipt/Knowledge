@@ -22,3 +22,20 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover vorlage/projekt/tests
       - run: python -m unittest discover tests
+  echtes-claude:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: python tests/echtes_claude.py

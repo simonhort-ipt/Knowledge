@@ -1,10 +1,10 @@
 """Kompletter Durchlauf mit künstlichen Daten und einer Attrappe statt Claude. Lauf: python -m unittest discover tests"""
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 WURZEL = Path(__file__).resolve().parent.parent
 ATTRAPPE = str(WURZEL / "tests/attrappe_claude.py")
-UMGEBUNG = {**os.environ, "PYTHONUTF8": "1", "GIT_CONFIG_GLOBAL": os.devnull}   # wie ein Rechner ohne Git-Namen
+UMGEBUNG = {**{k: v for k, v in os.environ.items() if k != "CLAUDECODE"}, "PYTHONUTF8": "1", "GIT_CONFIG_GLOBAL": os.devnull}   # wie ein Rechner ohne Git-Namen
 
 
 def lauf(*befehl, cwd, eingabe=None, **umgebung):
@@ -119,6 +119,15 @@ class Werkstatt(unittest.TestCase):
             self.assertIn("Lesesperre", lauf(sys.executable, "-c", code, cwd=self.p, **umg).stderr)
         r = lauf(sys.executable, "netz/netz.py", "baue", cwd=self.p, **umg)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_ohne_geladenen_waechter_wird_nicht_gemessen(self):
+        self.assertIn("OK:", self.stand("pruefen"))
+        (self.p / "ohne_waechter").write_text("", encoding="utf-8")
+        shutil.rmtree(self.p / ".netz/waechter")
+        self.commit()
+        self.assertIn("lädt den Wächter nicht", self.stand("pruefen", ok=False))
+        r = lauf(sys.executable, self.pruefordner / "pruefstand.py", "runde", cwd=self.p, CLAUDECODE="1")
+        self.assertIn("lädt den Wächter nicht", r.stdout + r.stderr)
 
     def test_falsche_quelle_gibt_keine_volle_punktzahl(self):
         alt = self.basis / "alt.py"
