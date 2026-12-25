@@ -109,7 +109,7 @@ class Netz(unittest.TestCase):
 
     def test_unbelegte_themen_kommen_nicht_ins_netz(self):
         gruende = [g for g, in self.db.execute("SELECT grund FROM abgelehnt WHERE quelle='thema'")]
-        self.assertEqual(len(gruende), 2)               # erfundenes Zitat, zwei Belege aus demselben Gespräch
+        self.assertEqual(len(gruende), 3)               # erfundenes Zitat, zwei Belege aus demselben Gespräch oder von derselben Seite
         self.assertNotIn("thema:", self.ruf("ids"))
 
     def test_thema_ist_kein_beleg(self):
