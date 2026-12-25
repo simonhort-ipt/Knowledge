@@ -108,7 +108,7 @@ def main():
             "timeout": 15, "onFailure": "block"}
     pre = s.setdefault("hooks", {}).setdefault("PreToolUse", [])
     pre[:] = [e for e in pre if "waechter.py" not in json.dumps(e)]
-    pre.append({"matcher": "Bash|PowerShell|Monitor|Read|Grep|Glob|Edit|Write|NotebookEdit", "hooks": [hook]})
+    pre.append({"matcher": "Bash|PowerShell|Monitor|Read|Grep|Glob|Edit|Write|NotebookEdit|WebFetch|WebSearch|Agent|Task|Workflow|mcp__.*", "hooks": [hook]})
     p = s.setdefault("permissions", {})
     for art, regeln in {
         "allow": [f"Bash(python ../{pruef.name}/pruefstand.py *)", f"Bash(python3 ../{pruef.name}/pruefstand.py *)",
@@ -126,10 +126,11 @@ def main():
     alt = [x for x in t.get("tasks", []) if x.get("label") not in (*namen, "Start", "Neue Fragen erzeugen")]
     neu = []
     for r, n in zip(ROLLEN, namen):
-        args = ["--agent", r, "--name", r] + (["/runde"] if r == "architekt" else [])
+        args = ["--agent", r, "--name", r, "--strict-mcp-config"] + (["/runde"] if r == "architekt" else [])
         if r in ("pruefer", "analyst"):
             args += ["--add-dir", f"../{pruef.name}"]
-        neu.append({"label": n, "type": "shell", "command": "claude", "args": args, "isBackground": True,
+        umgebung = {"NETZ_SPERRE": str(ziel), "PYTHONPATH": str(ziel / ".claude/sperre")} if r == "bauer" else {}
+        neu.append({"label": n, **({"options": {"env": umgebung}} if umgebung else {}), "type": "shell", "command": "claude", "args": args, "isBackground": True,
                     "problemMatcher": [], "presentation": {"panel": "dedicated", "reveal": "always", "focus": r == "architekt"}})
     t["tasks"] = alt + neu + [{"label": "Start", "dependsOn": namen, "dependsOrder": "parallel", "problemMatcher": [], "group": {"kind": "build", "isDefault": True}},
         {"label": "Neue Fragen erzeugen", "type": "process", "command": sys.executable,

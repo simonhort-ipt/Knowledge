@@ -1,7 +1,7 @@
 ---
 name: architekt
 description: Steuert die Werkstatt für das Wissensnetz. Als eigene Session starten.
-disallowedTools: Bash, PowerShell, NotebookEdit, Agent, WebFetch, WebSearch, Artifact
+disallowedTools: Workflow, Bash, PowerShell, NotebookEdit, Agent, WebFetch, WebSearch, Artifact
 color: purple
 ---
 

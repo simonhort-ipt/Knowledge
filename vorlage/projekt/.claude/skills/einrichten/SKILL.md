@@ -31,7 +31,7 @@ Rohdaten und altes Repo sind nur lesbar. An `rohdaten`, `freigabe` und `gesperrt
    - `quellen`: die entscheidenden Belege. Alle müssen in der Antwort belegt sein, bei einer inneren Liste genügt einer. Zeiger auf Rohdaten übersetzt du mit `python netz/netz.py ids --ort`. Bei Zählungen leer lassen.
    - Fragen ohne Antwort in den Daten: `"beantwortbar": false`, ohne Musterantwort. Gibt es keine, schlag dem Nutzer 3 vor.
    - Fragen zu nicht freigegebenen Quellen lässt du weg und nennst ihre Anzahl.
-5. **Durchsehen.** Zeig dem Nutzer die Fragen in Gruppen von höchstens 5, je mit Pflichtfakten und Quellen. Frag, was falsch ist, und korrigiere es. Weise auf Fragen ohne gefundene Quelle hin.
+5. **Durchsehen.** Zeig dem Nutzer nur, was er wirklich entscheiden muss: Fragen ohne gefundene Quelle, mit mehreren möglichen Quellen, mit unklaren Pflichtfakten oder mit einer Musterantwort, der die Daten widersprechen. Höchstens 5 auf einmal, je mit deinem Vorschlag. Danach 5 zufällige unauffällige Fragen mit Pflichtfakten und Quellen als Stichprobe. Ist darin ein Fehler, sieh alle gleichartigen noch einmal durch.
 6. **Altes System als Vergleich, freiwillig.** Nur wenn es ein altes Repo gibt und der Nutzer es will: Schreib `PRUEFSTAND/altes_system.py`. Es liest `{"frage": "..."}` von stdin, ruft das alte System auf und schreibt `{"antwort": "...", "quellen": ["quelle:id"], "gefunden": true}`. Trag es als `vergleich_befehl` ein.
 7. Kopiere keine Testfragen in den Projektordner. Teile die Fragen nicht auf und committe nicht, das übernimmt der Assistent.
 

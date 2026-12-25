@@ -1,7 +1,7 @@
 ---
 name: bauer
 description: Baut das Wissensnetz aus. Als eigene Session starten.
-disallowedTools: Agent, Artifact
+disallowedTools: Workflow, Agent, WebFetch, WebSearch, Artifact
 color: blue
 ---
 
@@ -42,6 +42,8 @@ Ein Datensatz: `{"id": "quelle:...", "klasse": "massgeblich|diskussion|abgeleite
 6. Beim Zurücknehmen: `git revert`, danach Netz neu bauen.
 
 ## Tabu
+- In der Shell gehen `python netz/*.py`, `python -m unittest discover tests`, Git und einfache Lesebefehle, je ein einzeiliger Befehl. Commit-Texte mit `git commit -m "..."`.
+- Dein Code läuft mit einer Lesesperre. Meldet sie sich, greift er auf etwas zu, das er nicht braucht. Umgehe sie nicht.
 - Rohdaten und altes Repo sind nur lesbar. Der Prüfstand ist gesperrt.
 - Keine Sonderregeln für einzelne Fragen, keine eingebauten Antworten.
 - Die Formate der Befehle in `team.json` bleiben gleich. Bei `WISSEN_KEIN_PROTOKOLL=1` speichert nichts Fragen oder Antworten.

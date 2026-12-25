@@ -1,7 +1,7 @@
 ---
 name: entdecker
 description: Liest sich durch die Daten und findet Vorhaben und Themen, die nirgends als Ticket stehen. Als eigene Session starten.
-disallowedTools: Agent, WebFetch, WebSearch, Artifact
+disallowedTools: Workflow, Agent, WebFetch, WebSearch, Artifact
 color: cyan
 ---
 

@@ -2,14 +2,15 @@
 """Führt dich Schritt für Schritt von den Daten bis zum Start. Jederzeit abbrechbar: Neu gestartet geht es dort weiter.
 
   python start.py            fragt alles ab
+  python start.py --daten PFAD --fragen PFAD     nur die beiden Pfade angeben, der Rest läuft fast von selbst
   python start.py ORDNER     Einrichtung in diesem Projekt fortsetzen
 """
-import json, os, re, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
 MINDEST = (2, 1, 234) if os.name == "nt" else (2, 1, 224)
-HEIKEL = re.compile(r"chat|teams|mail|outlook|kalender|calendar|termin|meeting|transk|transcript|person|recap", re.I)
+HEIKEL = re.compile(r"chat|teams|mail|outlook|kalender|calendar|termin|meeting|transk|transcript|person|recap|notiz|note|nachricht|message|slack|kontakt|copilot|aufzeichn|recording", re.I)
 VERGEBEN = {"person", "zaehlung", "con", "aux", "nul", "prn"}
 
 
@@ -67,8 +68,8 @@ def claude():
 
 
 class Einrichtung:
-    def __init__(self, ziel):
-        self.ziel = ziel
+    def __init__(self, ziel, daten=None, fragen=None, altes_repo=None):
+        self.ziel, self.p_daten, self.p_fragen, self.p_alt = ziel, daten, fragen, altes_repo
         self.pruef, self.geheim = (ziel.parent / f"{ziel.name}-{x}" for x in ("pruefstand", "geheim"))
         self.eingang, self.team = self.pruef / "eingang", ziel / "team.json"
 
@@ -97,6 +98,8 @@ class Einrichtung:
         if cfg["rohdaten"]:
             print("Schon angegeben: " + ", ".join(cfg["rohdaten"]))
             return
+        if self.p_daten:
+            return self.daten_aus_pfad(cfg)
         print("Gib mir die Ordner mit deinen Rohdaten. Sie bleiben, wo sie sind, und werden nur gelesen.\n"
               "Du kannst jede Quelle einzeln angeben oder einen Sammelordner mit Unterordnern.\n")
         quellen = {}
@@ -133,6 +136,39 @@ class Einrichtung:
         cfg.update(rohdaten={q: str(p) for q, p in quellen.items()}, freigabe=frei, altes_repo=str(alt) if alt else "")
         schreib(self.team, cfg)
 
+    def daten_aus_pfad(self, cfg):
+        """Ein Sammelordner: Quellen selbst erkennen, danach nur noch die Freigabe erfragen."""
+        p = self.p_daten
+        if in_(p, self.ziel) or in_(self.ziel, p):
+            raise Stopp("Der Datenordner überschneidet sich mit dem neuen Projekt.")
+        inhalt = [x for x in sorted(p.iterdir()) if not x.name.startswith(".")]
+        unter, quellen = [x for x in inhalt if x.is_dir()], {}
+        for x in unter if len(unter) > 1 else [p]:
+            name = basis = re.sub(r"^[^a-z]+", "", re.sub(r"[^a-z0-9]+", "_", x.name.casefold()).strip("_"))[:28] or "quelle"
+            n = 2
+            while name in quellen or name in VERGEBEN:
+                name, n = f"{basis}_{n}", n + 1
+            quellen[name] = x
+        print("Erkannte Quellen:")
+        for q, x in quellen.items():
+            print(f"  {q:<20} {'heikel ' if HEIKEL.search(q) else '       '} {x}")
+        lose = [x.name for x in inhalt if x.is_file()]
+        if len(unter) > 1 and lose:
+            print("  Nicht dabei, weil sie lose im Ordner liegen: " + ", ".join(lose[:10]) + (" ..." if len(lose) > 10 else ""))
+        vorschlag = [q for q in quellen if not HEIKEL.search(q)]
+        print("\nFreigabe: Freigegebene Inhalte verarbeitet Claude. Für heikle Quellen (Chats, Mails, Termine, Transkripte, Notizen)\n"
+              "brauchst du die Zustimmung von IT und Datenschutz. Alles andere bleibt für jeden Agenten gesperrt.")
+        while True:
+            a = frage("Freigeben (Kurznamen mit Komma, alle)", ", ".join(vorschlag)).casefold()
+            frei = list(quellen) if a == "alle" else list(dict.fromkeys(x.strip() for x in a.split(",") if x.strip()))
+            fremd = [x for x in frei if x not in quellen]
+            if frei and not fremd:
+                break
+            print("  " + (f"Unbekannt: {', '.join(fremd)}" if fremd else "Bitte mindestens eine Quelle nennen."))
+        cfg.update(rohdaten={q: str(x) for q, x in quellen.items()}, freigabe=frei, altes_repo=str(self.p_alt) if self.p_alt else "")
+        schreib(self.team, cfg)
+        print("Freigegeben: " + ", ".join(frei) + ". Gesperrt: " + (", ".join(q for q in quellen if q not in frei) or "keine"))
+
     # ---------- 4. Fragen ----------
     def fragen(self):
         if (self.pruef / "fragen.jsonl").exists() or (self.eingang.exists() and any(self.eingang.iterdir())):
@@ -143,7 +179,7 @@ class Einrichtung:
         print("Gib mir deine Testfragen mit Musterantworten, mindestens 8. Datei oder Ordner, Format egal.\n"
               "Ich lege eine Kopie in einen geschützten Ordner und sperre das Original für die Agenten.\n")
         while True:
-            p = pfad("Pfad zu den Fragen", datei_ok=True)
+            p, self.p_fragen = self.p_fragen or pfad("Pfad zu den Fragen", datei_ok=True), None
             if any(in_(p, r) or in_(r, p) for r in roh):
                 print("  Die Fragen liegen zusammen mit den Rohdaten. Dort könnten die Agenten sie finden. Bitte erst trennen.")
             elif in_(p, self.ziel) or in_(self.ziel, p):
@@ -194,7 +230,8 @@ class Einrichtung:
                   "dann geht es hier von selbst weiter.\n\nOffen: " + fehler + "\n")
             if not ja("Claude jetzt starten?", True):
                 raise Stopp("Pausiert.")
-            subprocess.run([*c, "/einrichten Offener Punkt laut Prüfung: " + fehler.replace("\n", " ")], cwd=self.ziel)
+            subprocess.run([*c, "/einrichten Offener Punkt laut Prüfung: " + fehler.replace("\n", " "),
+                            "--permission-mode", "acceptEdits", "--strict-mcp-config"], cwd=self.ziel)
             print("\nIch prüfe das Ergebnis ...")
             fehler = self.fehler()
         ok, t = self.python("netz/netz.py", "zustand")
@@ -241,9 +278,31 @@ class Einrichtung:
         if not gut:
             raise Stopp("Die Sperren arbeiten nicht wie vorgesehen. Bitte nicht starten.")
 
+    def shell_sperren(self):
+        """Versucht, die Sperren über die Shell und über eigenen Python-Code zu umgehen."""
+        n, cfg = self.ziel.name, lies(self.team)
+        hook = lies(self.ziel / ".claude/settings.local.json")["hooks"]["PreToolUse"][-1]["hooks"][0]
+        args = [x.replace("${CLAUDE_PROJECT_DIR}", str(self.ziel)) for x in hook["args"]]
+        versuche = [f"cat ../{n[:1]}*/holdout.jsonl", f'cat "../{n}-geheim/holdout.jsonl"', "cd .. && grep -r frage .", "python -c 'print(1)'",
+                    "curl https://example.invalid"] + [f'ls "{Path(cfg["rohdaten"][q]).as_posix()}"' for q in cfg["rohdaten"] if q not in cfg["freigabe"]]
+        for r in ("pruefer", "analyst", "entdecker", "bauer", "fragensteller", "gegenpruefer", "antworter"):
+            for v in versuche:
+                d = {"cwd": str(self.ziel), "tool_name": "Bash", "tool_input": {"command": v}, "agent_type": r}
+                e = subprocess.run([hook["command"], *args], input=json.dumps(d), capture_output=True, encoding="utf-8",
+                                   env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.ziel), "PYTHONUTF8": "1"})
+                if e.returncode != 2:
+                    raise Stopp(f"Die Shell-Sperre hält nicht: {r}, {v}. Bitte nicht starten.")
+        umg = {**os.environ, "PYTHONUTF8": "1", "NETZ_SPERRE": str(self.ziel), "PYTHONPATH": str(self.ziel / ".claude/sperre")}
+        for o in (self.geheim / "holdout.jsonl", self.pruef / "fragen.jsonl"):
+            e = subprocess.run([sys.executable, "-c", "import sys; open(sys.argv[1]).read()", str(o)], capture_output=True, encoding="utf-8", env=umg)
+            if "Lesesperre" not in e.stderr:
+                raise Stopp("Die Lesesperre für Python-Code hält nicht. Bitte nicht starten.")
+        print("  Umgehung über Shell und eigenen Code: geprüft, gesperrt")
+
     def abschluss(self):
         print("Wer darf was lesen? Gerade ausprobiert:")
         self.zugriff()
+        self.shell_sperren()
         self.lauf("git", "add", "-A")
         r = self.lauf("git", "commit", "-qm", "Einrichtung abgeschlossen")
         if r.returncode and self.lauf("git", "status", "--porcelain").stdout.strip():
@@ -290,19 +349,31 @@ def main():
     for s in (sys.stdin, sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(line_buffering=True)
-    e = None
+    def ort(x):
+        y = Path(x.strip("\"'")).expanduser().resolve()
+        if not y.exists():
+            raise argparse.ArgumentTypeError(f"nicht gefunden: {x}")
+        return y
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("projekt", nargs="?")
+    p.add_argument("--daten", type=ort, help="Ordner mit den Rohdaten, am besten je Quelle ein Unterordner")
+    p.add_argument("--fragen", type=ort, help="Datei oder Ordner mit Testfragen und Musterantworten")
+    p.add_argument("--altes-repo", type=ort)
+    a, e = p.parse_args(), None
+    if a.daten and not a.daten.is_dir():
+        p.error("--daten muss ein Ordner sein")
     try:
         print("Willkommen. Ich führe dich in sechs Schritten bis zum Start. Abbrechen geht jederzeit mit Strg+C.")
         titel(1, "Voraussetzungen")
         voraussetzungen()
         titel(2, "Projekt")
-        ziel = Path(sys.argv[1] if len(sys.argv) > 1 else
+        ziel = Path(a.projekt or (str(HIER.parent / "Wissensnetz") if a.daten else None) or
                     frage("Wo soll das neue Projekt liegen?", str(HIER.parent / "Wissensnetz")).strip("\"'")).expanduser().resolve()
-        e = Einrichtung(ziel)
+        e = Einrichtung(ziel, a.daten, a.fragen, a.altes_repo)
         if (ziel / "netz/netz.py").exists():
             print("Projekt gefunden, ich mache dort weiter.")
         else:
-            e.anlegen(ja("Zuerst mit künstlichen Daten ausprobieren? Empfohlen beim ersten Mal", True))
+            e.anlegen(not a.daten and ja("Zuerst mit künstlichen Daten ausprobieren? Empfohlen beim ersten Mal", True))
         titel(3, "Daten")
         e.daten()
         titel(4, "Fragen")

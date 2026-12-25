@@ -26,7 +26,7 @@ FRAGEN, HOLDOUT = HIER / "fragen.jsonl", GEHEIM / "holdout.jsonl"
 ERGEBNISSE, VERLAUF, BASIS = HIER / "ergebnisse", HIER / "verlauf.jsonl", HIER / "basis.json"
 NEU, BREITE, BREITE_GEHEIM = HIER / "neu.jsonl", HIER / "breite.jsonl", GEHEIM / "holdout_breite.jsonl"
 ZWISCHENSTAND = GEHEIM / "paket_zwischenstand.json"
-GEGENPRUEFER = ["claude", "-p", "--agent", "gegenpruefer", "--model", "sonnet", "--no-session-persistence"]
+GEGENPRUEFER = ["claude", "-p", "--agent", "gegenpruefer", "--model", "sonnet", "--no-session-persistence", "--strict-mcp-config"]
 MESSUNG = PROJEKT / "wissen" / "MESSUNG.md"
 
 
@@ -77,12 +77,15 @@ def config():
     return cfg
 
 
-def starte(befehl, eingabe="", cwd=PROJEKT, timeout=120):
+def starte(befehl, eingabe="", cwd=PROJEKT, timeout=120, sperre=True):
     if not befehl:
         raise Abbruch("Befehl ist in team.json noch leer. Zuerst /einrichten ausführen.")
     prog = sys.executable if befehl[0] in ("python", "python3") else (shutil.which(befehl[0]) or befehl[0])
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8", WISSEN_KEIN_PROTOKOLL="1")
+    if sperre:                                     # Code aus dem Projekt kommt auch beim Messen nicht an die Fragen
+        env.update(NETZ_SPERRE=str(PROJEKT), PYTHONPATH=os.pathsep.join(
+            filter(None, [str(PROJEKT / ".claude" / "sperre"), env.get("PYTHONPATH")])))
     try:
         r = subprocess.run([prog, *befehl[1:]], input=eingabe, capture_output=True, cwd=str(cwd),
                            timeout=timeout, encoding="utf-8", errors="replace", env=env)
@@ -162,7 +165,7 @@ def bewerte(f, cfg, befehl="antwort_befehl"):
     e = {"id": f["id"], "punkte": 0, "antwort": "", "quellen": [], "grund": ""}
     try:
         roh = starte(cfg.get(befehl), json.dumps({"frage": f["frage"]}, ensure_ascii=False),
-                     timeout=cfg.get("timeout_sekunden", 120))
+                     timeout=cfg.get("timeout_sekunden", 120), sperre=befehl != "vergleich_befehl")
         a = json.loads(roh)
         if not isinstance(a, dict) or not isinstance(a.get("antwort"), str) or not isinstance(a.get("gefunden"), bool) \
                 or not isinstance(a.get("quellen"), list):
@@ -171,7 +174,7 @@ def bewerte(f, cfg, befehl="antwort_befehl"):
         e.update(grund=f"Technischer Fehler: {x}", technisch=True)
         return e
     e.update(antwort=a["antwort"], quellen=[str(q) for q in a["quellen"]], gefunden=a["gefunden"],
-             **{k: a[k] for k in ("zitatfehler", "aufrufe", "sekunden", "kosten", "modellrunden") if k in a})
+             **{k: a[k] for k in ("zitatfehler", "aufrufe", "sekunden", "kosten", "modellrunden", "gesehen", "geoeffnet") if k in a})
     if not f.get("beantwortbar", True):
         e["punkte"], e["falsch_sicher"] = (0 if a["gefunden"] else 2), a["gefunden"]
         e["grund"] = "Antwort erfunden" if a["gefunden"] else "Richtig als nicht vorhanden erkannt"
@@ -205,6 +208,20 @@ def bewerte(f, cfg, befehl="antwort_befehl"):
     return e
 
 
+def verlust(f, e):
+    """Wo ging die erste entscheidende Quelle verloren? Reiner ID-Vergleich, kein Modell."""
+    if e["punkte"] == 2 or e.get("technisch") or not f.get("beantwortbar", True) or not f.get("quellen") or "gesehen" not in e:
+        return None
+    nah = lambda a, b: a == b or (a.startswith(b) and a[len(b)] in "#/") or (b.startswith(a) and b[len(a)] in "#/")
+    def da(q, liste, genau=False):
+        return any(norm(x) == norm(y) if genau else nah(norm(x), norm(y)) for x in (q if isinstance(q, list) else [q]) for y in liste)
+    for stufe, liste, genau in (("suche", e["gesehen"] + e["geoeffnet"], False), ("oeffnen", e["geoeffnet"], True), ("belegen", e["quellen"], True)):
+        fehlt = [q for q in f["quellen"] if not da(q, liste, genau)]
+        if fehlt:
+            return {"stufe": stufe, "quellen": fehlt}
+    return {"stufe": "antwort", "quellen": []}
+
+
 def messe(fragen, cfg, mal=1, befehl="antwort_befehl"):
     """Mehrfach gemessen zählt das schlechteste Ergebnis: Nur was jedes Mal klappt, ist verlässlich."""
     auftraege = [f for f in fragen for _ in range(mal)]
@@ -216,6 +233,9 @@ def messe(fragen, cfg, mal=1, befehl="antwort_befehl"):
         e["falsch_sicher"] = any(x.get("falsch_sicher") for x in alle[i:i + mal])
         if len({x["punkte"] for x in alle[i:i + mal]}) > 1:
             e["schwankt"] = [x["punkte"] for x in alle[i:i + mal]]
+        v = verlust(auftraege[i], e)
+        if v:
+            e["verlust"] = v
         aus.append(e)
     return aus
 
@@ -367,7 +387,10 @@ def vergleiche(neu, alt, fragen, cfg):
         e["messungen"] = [erst, z["punkte"]]
         e["punkte"] = max(b, min(erst, z["punkte"])) if erst > b else min(b, max(erst, z["punkte"]))
         if z["punkte"] == e["punkte"] != erst:     # Text und Grund zur gewerteten Messung
-            e.update({k: z[k] for k in ("antwort", "quellen", "grund")})
+            for k in ("antwort", "quellen", "grund", "gesehen", "geoeffnet", "verlust", "zitatfehler"):
+                e.pop(k, None)
+                if k in z:
+                    e[k] = z[k]
     alte = [e for e in neu if e["id"] in alt]
     return (sum(e["punkte"] - alt[e["id"]] for e in alte),
             [e["id"] for e in alte if e["punkte"] > alt[e["id"]]],
@@ -470,6 +493,7 @@ def cmd_runde(a):
             "breite_gemessen": len(berg), "breite_besser": bbesser, "breite_schlechter": bschlechter,
             "technische_fehler": sum(bool(e.get("technisch")) for e in erg + berg), "lecks": leck, **kennzahlen(erg + berg),
             "schwankt": [e["id"] for e in erg if e.get("schwankt")], "netz": vernetzung(cfg),
+            "verlust": dict(Counter(e["verlust"]["stufe"] for e in erg + berg if e.get("verlust"))),
             "sorten": sorten(erg + berg, fragen + breite)}
     schreib(ERGEBNISSE / f"runde-{n:03d}.json", json.dumps({**satz, "breite_stand": stand, "ergebnisse": erg, "ergebnisse_breite": berg}, ensure_ascii=False, indent=1))
     schreib_jsonl(VERLAUF, verlauf + [satz])
@@ -517,6 +541,9 @@ def bericht(s, stopp, erg):
     z += [f"- Falsche Sicherheit: {s['falsche_sicherheit']}, Zitatfehler: {s['zitatfehler']}, "
           f"schwankend: {', '.join(s['schwankt']) or 'keine'}",
           "- Je Sorte: " + ", ".join(f"{k} {v} %" for k, v in s["sorten"].items())]
+    if s.get("verlust"):
+        wie = {"suche": "nicht gefunden", "oeffnen": "gefunden, nicht geöffnet", "belegen": "geöffnet, nicht belegt", "antwort": "belegt, Antwort trotzdem falsch"}
+        z.append("- Entscheidende Quelle verloren bei: " + ", ".join(f"{t} {s['verlust'][k]}" for k, t in wie.items() if k in s["verlust"]))
     if s["sekunden"] is not None:
         z.append(f"- Je Frage im Schnitt: {s['aufrufe']} Werkzeugaufrufe, {s['sekunden']} s, {s['kosten']} USD laut Claude Code")
     v = HIER / "vergleich.json"
@@ -651,7 +678,7 @@ def cmd_neue_fragen(a):
             raise Abbruch("Befehl claude nicht gefunden.")
         if not sys.stdin.isatty():
             raise Abbruch("Bitte in einem Terminal starten.")
-        subprocess.run([claude, "--agent", "fragensteller", "--name", "fragensteller",
+        subprocess.run([claude, "--agent", "fragensteller", "--name", "fragensteller", "--strict-mcp-config",
                         f"Erstelle ein Paket mit {int(cfg.get('paket_groesse', 100))} Fragen.",
                         "--add-dir", str(HIER)], cwd=str(PROJEKT))
     cmd_paket(a)

@@ -1,7 +1,7 @@
 ---
 name: fragensteller
 description: Erzeugt ein Paket neuer Testfragen aus den Rohdaten. Läuft einmalig über den Task "Neue Fragen erzeugen".
-disallowedTools: Agent, WebFetch, WebSearch, Artifact, SendMessage, ListAgents
+disallowedTools: Workflow, Agent, WebFetch, WebSearch, Artifact, SendMessage, ListAgents
 color: yellow
 ---
 
@@ -11,7 +11,7 @@ Aus `../<Projektname>-pruefstand/fragen.jsonl` lernst du nur das Muster: Themen,
 
 ## Ablauf
 1. Leite aus den vorhandenen Fragen die Fragetypen ab.
-2. Zieh Datensätze per Skript zufällig, verteilt über alle Quellen und Zeiträume. Nimm nicht nur die auffälligen.
+2. Zieh Datensätze zufällig mit `python netz/netz.py ids --zufall 80 --ort`, das verteilt gleichmäßig über die Quellen, und lies sie an der genannten Fundstelle in den Rohdaten. Achte auf verschiedene Zeiträume. Nimm nicht nur die auffälligen.
 3. Schreib die verlangte Anzahl Fragen in dieser Mischung:
    - `vorhaben` (25 %): Projekt, Initiative oder Verbesserung, die sich über mehrere Gespräche, Seiten oder Meetings zieht, möglichst ohne Ticket
    - `verknuepfung` (15 %): braucht mindestens zwei Datensätze, möglichst aus zwei Systemen

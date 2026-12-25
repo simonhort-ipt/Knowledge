@@ -14,7 +14,7 @@
   verbinde ID [--tiefe 1-3]     Verbindungen mit Begründung zeigen
   zustand                       Was ist verknüpft, was noch nicht?
   stichprobe [N]                Zufällige Verbindungen zum Nachprüfen
-  ids [--ort]                   Alle IDs, optional mit Fundstelle in den Rohdaten
+  ids [--ort] [--zufall N]      Alle IDs oder N zufällige, gleichmäßig je Quelle, optional mit Fundstelle
 
 Filter für suche und zaehle: --quelle --art --projekt --autor --von --bis --feld NAME=WERT --text
 Nur Python-Standardbibliothek. Kein Modellaufruf, nichts verlässt den Rechner.
@@ -667,7 +667,7 @@ def verbinde(db, a):
     ausgabe(f"{len(funde)} Verbindungen von {i}, gezeigt: {min(len(funde), a.limit)}")
     for s, _, _, x, k, z in funde[:a.limit]:
         ausgabe(f"{'  ' * (s - 1)}{x} {k['r']} {k['art']}{'' if k['sicher'] else ' (NUR VERMUTET)'} {z['id']}  [{z['zeit'] or '-'}] {z['titel'][:90]}  | {k['basis']}")
-    protokoll({"befehl": "verbinde", "id": i, "anzahl": len(funde)})
+    protokoll({"befehl": "verbinde", "id": i, "anzahl": len(funde), "ids": [f[5]["id"] for f in funde[:a.limit]]})
 
 
 def themen(db, a):
@@ -684,15 +684,17 @@ def thema(db, a):
     treffer = [a.name] if db.execute("SELECT 1 FROM satz WHERE id=? AND quelle='thema'", (a.name,)).fetchone() else list(themen_in(db, a.name))
     if not treffer:
         raise Fehler("Kein Thema mit diesem Namen. Alle zeigt: themen")
+    gezeigt = []
     for tid in treffer:
         t = db.execute("SELECT * FROM satz WHERE id=?", (tid,)).fetchone()
         z = db.execute("""SELECT s.*, k.basis FROM kante k JOIN satz s ON s.id=k.von WHERE k.nach=? AND k.art='gehoert_zu' ORDER BY s.sort DESC""", (tid,)).fetchall()
         ausgabe(f"{tid}  [{t['art']}] {t['titel']}\n{t['text']}\nWEGWEISER, kein Beleg: Für Belege die Stellen öffnen.\n"
                 f"Quellen: {dict(Counter(x['quelle'] for x in z))}\nBeteiligt: {', '.join(n for n, _ in Counter(x['autor'] for x in z if x['autor']).most_common(8))}\n"
                 f"Verlauf, Neuestes zuerst, gezeigt {min(len(z), a.limit)} von {len(z)}:")
+        gezeigt += [x["id"] for x in z[:a.limit]]
         for x in z[:a.limit]:
             ausgabe(f"- {x['zeit'][:10] or 'ohne Datum'}  {x['id']}  {x['autor'] or '-'}: {re.sub(chr(10), ' ', x['text'] or x['titel'])[:140]}")
-    protokoll({"befehl": "thema", "ids": treffer})
+    protokoll({"befehl": "thema", "ids": treffer + gezeigt})
 
 
 # ---------- Entdecken ----------
@@ -931,14 +933,24 @@ def main():
     s.add_argument("--zeichen", type=int, default=12000)
     sub.add_parser("entdecke").add_argument("--limit", type=int, default=40)
     sub.add_parser("stichprobe").add_argument("n", type=int, nargs="?", default=20)
-    sub.add_parser("ids").add_argument("--ort", action="store_true")
+    s = sub.add_parser("ids")
+    s.add_argument("--ort", action="store_true")
+    s.add_argument("--zufall", type=int, default=0)
     a = p.parse_args()
     try:
         if a.befehl == "baue":
             return baue()
         db = oeffne_db()
         if a.befehl == "ids":
-            for z in db.execute("SELECT id, ort FROM satz WHERE quelle NOT IN ('person', 'thema') ORDER BY id"):
+            zeilen = db.execute("SELECT id, ort, quelle FROM satz WHERE quelle NOT IN ('person', 'thema') ORDER BY id").fetchall()
+            if a.zufall:                         # gleich viele je Quelle, damit große Quellen kleine nicht verdrängen
+                random.shuffle(zeilen)
+                je, rang = Counter(), []
+                for z in zeilen:
+                    rang.append((je[z["quelle"]], len(rang), z))
+                    je[z["quelle"]] += 1
+                zeilen = [z for _, _, z in sorted(rang, key=lambda r: r[:2])[:a.zufall]]
+            for z in zeilen:
                 print(z["id"] + ("\t" + z["ort"] if a.ort else ""))
             return
         globals()[a.befehl](db, a)
