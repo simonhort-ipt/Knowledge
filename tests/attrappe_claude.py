@@ -34,6 +34,9 @@ if befehl.startswith("/fragen-aufbereiten"):      # und die zweite
 text = sys.stdin.read()
 if sys.argv[1] == "richter":
     d = json.loads(text.split("\n\n", 1)[1])
+    if "richtig" in d:
+        print(json.dumps({"pflichtfakten": [d["richtig"].rstrip("."), "erfunden"]}))
+        sys.exit()
     print(json.dumps({"fakten": [any(re.search(rf"(?<!\w){re.escape(x)}(?!\w)", d["antwort"]) for x in (p if isinstance(p, list) else [p])) for p in d["pflichtfakten"]], "widerspruch": False}))
     sys.exit()
 leer = os.environ.get("ATTRAPPE_LEER")            # spielt ein aufgebrauchtes Kontingent

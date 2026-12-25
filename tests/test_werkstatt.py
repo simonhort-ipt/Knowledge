@@ -45,9 +45,11 @@ class Werkstatt(unittest.TestCase):
         self.assertIn("Quote eigene Fragen: 100.0 %", t)
         self.assertIn("Zitatfehler: 0", t)
         self.stand("annehmen", "0")
-        cfg = json.loads((self.p / "team.json").read_text(encoding="utf-8"))
-        # Mehrere Quellen weg: Die Aufteilung ist zufällig, bei nur einer könnten alle betroffenen Fragen geheim sein
-        self.setze(freigabe=[q for q in cfg["freigabe"] if q == "wiki"])
+        # Der Bauer macht mehrere Adapter kaputt: Bei nur einem könnten alle betroffenen Fragen geheim sein
+        for q in ("jira", "chat", "git", "treffen"):
+            with (self.p / f"netz/adapter/{q}.py").open("a", encoding="utf-8") as h:
+                h.write("\n\nalles = lies\n\n\ndef lies(ordner):\n    yield next(iter(alles(ordner)))\n")
+        self.commit()
         self.assertIn("ZURUECK", self.stand("runde"))
         r = lauf("git", "revert", "--no-edit", "HEAD", cwd=self.p)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -130,6 +132,16 @@ class Werkstatt(unittest.TestCase):
         self.assertIn("Diese Runde: 8 Antworten", t)
         self.assertIn("gelöste Fragen nicht neu gemessen", t)
         self.assertIn("Quote eigene Fragen: 100.0 %", t)
+
+    def test_neue_daten_sind_kein_grund_zum_zuruecknehmen(self):
+        self.stand("runde")
+        self.stand("annehmen", "0")
+        for q in ("jira", "chat", "git"):                # mehrere, denn welche Fragen geheim sind, ist Zufall
+            roh = self.basis / f"Meine Werkstatt-rohdaten/{q}/daten.json"
+            roh.write_text(json.dumps(json.loads(roh.read_text(encoding="utf-8"))[:1]), encoding="utf-8")
+        t = self.stand("runde")
+        self.assertIn("Neue Rohdaten seit der Vergleichsrunde", t)
+        self.assertIn("Urteil: **ABWAEGEN**", t)
 
     def test_kontingent_leer_und_dort_weitermachen(self):
         fragen = [json.loads(z) for z in (self.pruefordner / "fragen.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -381,17 +393,33 @@ class Assistent(unittest.TestCase):
             aus = start("2", str(b / "daten"), "", "alle", str(b / "meine_fragen.json"), "j", "j", "j")
             self.assertIn("Alles bereit", aus)
             cfg = lambda: json.loads((b / "Wissensnetz/team.json").read_text(encoding="utf-8"))
-            self.assertIn("Gespeichert", start("4", "1"))
+            self.assertIn("Gespeichert", start("5", "1"))
             self.assertEqual(cfg()["hoechstens_fragen_pro_runde"], 10)
-            aus = start("3", "alle außer chat")
+            aus = start("4", "alle außer chat")
             self.assertIn("Alles bereit", aus)
             self.assertNotIn("chat", cfg()["freigabe"])
-            self.assertIn("Alles bereit", start("2", "j"))
+            self.assertIn("Alles bereit", start("3", "j"))
             self.assertEqual((b / "Wissensnetz/wissen/NUTZER.md").read_text(encoding="utf-8").count("\n"), 2)
-            self.assertIn("Netz bauen: gelingt", start("6", ""))
-            self.assertIn("diesen Ordner wählen" if not shutil.which("code") else "Was möchtest du tun?", start("1"))
+            self.assertIn("Netz bauen: gelingt", start("7", ""))
+            self.assertIn("diesen Ordner wählen" if not shutil.which("code") else "Was möchtest du tun?", start("2"))
+            # Alltag: richtige Antwort bestätigen, falsche korrigieren, beides wird Testfrage
+            pruef = b / "Wissensnetz-pruefstand"
+            alltag = lambda: [f for p in (pruef / "breite.jsonl", b / "Wissensnetz-geheim/holdout_breite.jsonl") if p.exists()
+                              for f in map(json.loads, p.read_text(encoding="utf-8").splitlines()) if f.get("sorte") == "alltag"]
+            aus = start("1", "Wie viele Millisekunden waren es?", "j", "Wer blockiert das?", "n", "Die Rechtsabteilung.", "NOVA-13", "Wer bin ich?", "n", "Niemand.", "nirgends", "")
+            self.assertIn("Netz ist aktuell", aus)
+            self.assertIn("340 ms", aus)
+            self.assertIn("Halt es in deinen Notizen fest", aus)
+            f = {x["frage"]: x for x in alltag()}
+            self.assertEqual(set(f), {"Wie viele Millisekunden waren es?", "Wer blockiert das?"}, aus)
+            self.assertEqual(f["Wer blockiert das?"]["pflichtfakten"], ["Die Rechtsabteilung"])      # Erfundenes fällt weg
+            self.assertEqual(f["Wer blockiert das?"]["quellen"], ["jira:NOVA-13"])
+            self.assertNotIn("Rechtsabteilung", (b / "Wissensnetz/wissen/NUTZER.md").read_text(encoding="utf-8"))
+            self.assertIn("messe ich schon", start("1", "Wer blockiert das?", "j", ""))
+            os.utime(b / "daten/jira/daten.json", (1, 1))        # der tägliche Export hat die Datei ersetzt
+            self.assertIn("Gebaut in", start("1", ""))
             if os.name == "nt":                            # so startet es per Doppelklick
-                self.assertIn("Was möchtest du tun?", start("4", "2", befehl=("cmd", "/c", WURZEL / "start.cmd")))
+                self.assertIn("Was möchtest du tun?", start("5", "2", befehl=("cmd", "/c", WURZEL / "start.cmd")))
 
     def test_warnt_vor_cloud_ordner(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:

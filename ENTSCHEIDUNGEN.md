@@ -46,6 +46,9 @@ Das Menü stellt Freigaben und Verbrauch ein. Von Hand, für Fortgeschrittene:
 - `wiederholungen`, `parallel`, `breite_pro_runde`, `paket_groesse`: Gründlichkeit und Kosten.
 - `folgerung_pruefen`: zweiter Aufruf je Antwort, der prüft, ob die Aussage aus dem Zitat folgt.
 
+## Alltag
+Fragen aus dem Menü mit „stimmt“ oder „stimmt nicht“ werden Testfragen (Sorte `alltag`), ein Viertel davon geheim. Neue Rohdaten werden vor der ersten Frage von selbst eingelesen. Haben sich die Daten seit der Vergleichsrunde geändert, urteilt der Prüfstand nie automatisch „zurücknehmen“.
+
 ## Verworfen
 - **Graphdatenbank:** Eine Verbindungstabelle in SQLite reicht.
 - **Vektorsuche:** Erst, wenn mindestens zwei Fehler belegbar daran liegen, dass Wörter nicht übereinstimmen.
@@ -59,6 +62,7 @@ Alles mit **künstlichen Daten**. Auf echten Daten kann es deutlich anders ausse
 - **Hauptschwäche:** Eine passende Antwort wird gefunden, die spätere Korrektur oder Ausnahme übersehen.
 - **Erste Verbesserungsrunde:** Kurze Chatnachrichten wie „nein, doch erst ab Rev C“ nennen ihr Thema nicht. Sie werden jetzt mit dem Zusammenhang ihres Gesprächs gefunden. Acht vorher schwierige Fragen, je zweimal: vorher 18 von 32 Punkten, danach 24. 16 neue Fragen: vorher und nachher fehlerfrei, also kein Schaden, aber auch kein Beweis für Nutzen.
   Die acht Fragen waren der Anlass der Änderung, der Gewinn ist deshalb eher zu hoch gemessen. Drei der acht blieben unzuverlässig.
+- **Vergleich ohne Netz:** Claude Code durchsuchte dieselben Rohdaten nur mit normalen Suchbefehlen und eigenen kleinen Skripten. Gleiche 40 Fragen, blind bewertet: 73 von 80 Punkten, das Netz (Stand vor der ersten Verbesserungsrunde) 73 und 74. Verbrauch je Antwort etwa gleich, rund 43.000 zu 40.000 Tokens. **Ein Vorteil des Netzes ist damit nicht belegt.** Vor jedem weiteren Ausbau auf echten Daten vergleichen.
 - **Schwankung:** Dieselbe Frage kann einmal richtig und einmal falsch beantwortet werden. Unterschiede von ein oder zwei Fragen sind kein Fortschritt.
 - **Verbrauch:** rund 40.000 Tokens je Antwort, 200.000 bis 230.000 je Auftrag eines Agenten.
 - **Generalprobe:** Ein Helfer nur mit Download und Anleitung kam bis zur Probefrage (die hier an der fehlenden Anmeldung scheitern musste). Neun Stolperstellen gefunden und behoben, darunter: Neue Exporte wurden still übersehen.

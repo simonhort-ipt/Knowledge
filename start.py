@@ -390,6 +390,61 @@ und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein 
             titel(n, text)
             tu()
 
+    def fragen_stellen(self):
+        """Der Alltag: fragen, Antwort mit Belegen lesen, sagen ob sie stimmt. Daraus lernt das Netz."""
+        print("Ich prüfe, ob es neue Daten gibt ...")
+        ok, t = self.python("netz/netz.py", "frisch")
+        print(t.splitlines()[-1] if ok else "Die neuen Daten ließen sich nicht einlesen, ich nutze den letzten Stand. Grund: " + kurz(t)[-300:])
+        while True:
+            f = frage("\nDeine Frage (leer = Schluss)")
+            if not f:
+                return
+            print("Ich suche, das dauert meist ein bis zwei Minuten ...")
+            r = subprocess.run([sys.executable, "netz/antworten.py"], cwd=self.ziel, input=json.dumps({"frage": f}), capture_output=True, encoding="utf-8",
+                               errors="replace", env={**os.environ, "PYTHONUTF8": "1", "WISSEN_KEIN_PROTOKOLL": "1"})
+            if r.returncode:
+                print("Das hat nicht geklappt. " + kurz(r.stderr.strip())[-400:])
+                continue
+            e = json.loads(r.stdout)
+            print("\n" + e["antwort"])
+            if e["belege"]:
+                print("\nBelege:")
+                for b in e["belege"]:
+                    print(f"  {b.get('id')}: „{str(b.get('zitat', ''))[:200]}“")
+            if e["zitatfehler"]:
+                print("\nVorsicht: Nicht jeder Beleg hält der Prüfung stand. " + "; ".join(e["zitatfehler"])[:400])
+            self.rueckmeldung(f, e)
+
+    def rueckmeldung(self, f, e):
+        a = ""
+        while a not in ("j", "ja", "n", "nein", "leer"):
+            a = frage("\nStimmt das? (j/n, leer = weiß nicht)", "leer").casefold()
+        if a == "leer":
+            return
+        if a[0] == "j" and not e["gefunden"]:
+            print("Gut. Das merke ich mir nicht als Testfrage, denn morgen kann es in den Daten stehen.")
+            return
+        richtig, quellen = e["antwort"] if e["gefunden"] else None, e["quellen"] if e["gefunden"] and not e["zitatfehler"] else []
+        if a[0] == "n":
+            richtig, quellen = frage("Was ist richtig? (leer = überspringen)"), []
+            if not richtig:
+                return
+            ort = frage("Wo steht das? Ticket, Link oder Kennung (leer = weiß nicht, nirgends = steht in keiner Quelle)").strip()
+            if ort.casefold() == "nirgends":
+                print("Dann kann es niemand finden. Halt es in deinen Notizen fest, mit den neuen Daten kennt es auch das Netz.")
+                return
+            if ort:
+                ok, t = self.python("netz/netz.py", "kennung", ort)
+                if ok:
+                    quellen = [t]
+                else:
+                    print("Diese Stelle kennt das Netz nicht. Ich merke mir nur die Antwort.")
+        r = subprocess.run([sys.executable, str(self.pruef / "pruefstand.py"), "rueckmeldung"], cwd=self.ziel, capture_output=True, encoding="utf-8", errors="replace",
+                           input=json.dumps({"frage": f, "richtig": richtig, "quellen": quellen}), env={**os.environ, "PYTHONUTF8": "1"})
+        print(r.stdout.strip() or "Das konnte ich mir nicht merken. " + kurz(r.stderr.strip())[-300:])
+        if a[0] == "n" and not r.returncode:                # ohne Inhalt, denn das liest auch der Bauer
+            self.notiz("Im Alltag war eine Antwort falsch, sie ist jetzt eine Testfrage. Bitte in der nächsten Runde messen und die Ursache suchen lassen.")
+
     def neue_daten(self):
         print("Leg neue Exporte in den Ordner ihrer Quelle, als neue Datei oder neuen Unterordner. Alte bitte nicht löschen,\ndas Netz wird immer aus allem neu gebaut.\n")
         for q, x in lies(self.team)["rohdaten"].items():
@@ -518,7 +573,7 @@ def voraussetzungen():
 
 def menue(e):
     e.aktualisieren()
-    punkte = {"Agenten starten": e.vscode, "Neue Daten einlesen": e.neue_daten, "Freigaben ändern": e.freigabe_aendern,
+    punkte = {"Frage stellen": e.fragen_stellen, "Agenten starten": e.vscode, "Neue Daten einlesen": e.neue_daten, "Freigaben ändern": e.freigabe_aendern,
               "Verbrauch einstellen": e.verbrauch, "Neue Testfragen erzeugen": e.neue_fragen, "Es klemmt: Claude um Hilfe bitten": e.problem}
     print(f"Projekt: {e.ziel}")
     punkte[waehle("Was möchtest du tun?", list(punkte))]()

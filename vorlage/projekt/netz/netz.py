@@ -134,13 +134,42 @@ def ungelesen(quelle, ordner):
             if p.is_file() and not any(t.startswith(".") for t in p.relative_to(ordner).parts) and os.path.normcase(os.path.abspath(p)) not in GELESEN]
 
 
+def fingerabdruck(cfg):
+    """Zwei Kennzeichen: Stand der freigegebenen Rohdaten und Stand von allem, woraus das Netz entsteht."""
+    def zeilen(name, ort):
+        for p in [ort] if ort.is_file() else sorted(ort.rglob("*")):
+            if p.is_file() and "__pycache__" not in p.parts:
+                s = p.stat()
+                yield f"{name}|{p.relative_to(ort).as_posix()}|{s.st_size}|{s.st_mtime_ns}"
+    kurz = lambda z: hashlib.sha256("\n".join(z).encode()).hexdigest()[:16]
+    daten = kurz(z for q in sorted(cfg.get("freigabe", [])) for z in zeilen(q, (PROJEKT / cfg["rohdaten"][q]).resolve()))
+    return {"daten": daten, "alles": kurz([daten, json.dumps(cfg.get("gespraech_pause_stunden")), *zeilen("netz", HIER)])}
+
+
+def frisch():
+    """Baut nur, wenn sich Daten oder Code geändert haben. True, wenn neu gebaut wurde."""
+    try:
+        db = oeffne_db()
+        alt = db.execute("SELECT wert FROM info WHERE name='alles'").fetchone()
+        db.close()
+        if alt and alt["wert"] == fingerabdruck(config())["alles"]:
+            print("Netz ist aktuell.")
+            return False
+    except (Fehler, sqlite3.Error):
+        pass
+    baue()
+    return True
+
+
 def baue():
     cfg, start = config(), time.time()
     SPEICHER.mkdir(exist_ok=True)
     datei = SPEICHER / f"netz-{time.time_ns()}.db"
     db = sqlite3.connect(datei)
     try:
+        stand = fingerabdruck(cfg)               # vor dem Lesen: Was sich währenddessen ändert, fällt beim nächsten Mal auf
         zahl = _baue(db, cfg)
+        db.executemany("INSERT INTO info VALUES(?, ?)", stand.items())
         db.commit()
     except BaseException:
         db.close()
@@ -151,7 +180,7 @@ def baue():
     tmp.write_text(datei.name, encoding="utf-8")
     os.replace(tmp, SPEICHER / "aktuell")
     for alt in SPEICHER.glob("netz-*.db"):
-        if alt != datei:
+        if alt.name < datei.name:                # nicht das Netz löschen, das eine andere Session gerade baut
             try:
                 alt.unlink()
             except OSError:
@@ -1068,7 +1097,7 @@ def main():
         s.reconfigure(encoding="utf-8")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="befehl", required=True)
-    for n in ("baue", "zustand", "themen"):
+    for n in ("baue", "frisch", "zustand", "themen"):
         sub.add_parser(n)
     for n in ("suche", "zaehle"):
         s = sub.add_parser(n)
@@ -1089,6 +1118,7 @@ def main():
     s.add_argument("--gespraech", action="store_true")
     s.add_argument("--umfeld", type=int, default=0)
     s.add_argument("--ab", type=int, default=0)
+    sub.add_parser("kennung").add_argument("id")
     s = sub.add_parser("verbinde")
     s.add_argument("id")
     s.add_argument("--tiefe", type=int, default=1, choices=(1, 2, 3))
@@ -1108,7 +1138,11 @@ def main():
     try:
         if a.befehl == "baue":
             return baue()
+        if a.befehl == "frisch":
+            return frisch()
         db = oeffne_db()
+        if a.befehl == "kennung":
+            return print(finde_id(db, a.id))
         if a.befehl == "ids":
             zeilen = db.execute("SELECT id, ort, quelle FROM satz WHERE quelle NOT IN ('person', 'thema') ORDER BY id").fetchall()
             if a.zufall:                         # gleich viele je Quelle, damit große Quellen kleine nicht verdrängen
