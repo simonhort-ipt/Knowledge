@@ -29,6 +29,9 @@ def grund(r):
         return "Claude Code ist nicht angemeldet. Im Terminal claude starten, anmelden, /exit eingeben, dann denselben Befehl noch einmal."
     if re.search(r"usage limit|rate limit|limit reached|hit your .*limit", t, re.I):
         return "Das Kontingent ist aufgebraucht. Später mit demselben Befehl weitermachen. " + t[-200:]
+    if re.search(r"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|certificate|connection error|unable to connect", t, re.I):
+        return ("Keine Verbindung zu Claude. Ist das Internet da, braucht dieser Rechner vermutlich die Proxy-Einstellungen der Firma "
+                "(für die IT: HTTPS_PROXY, NODE_EXTRA_CA_CERTS). " + t[-200:])
     return t[-400:]
 
 

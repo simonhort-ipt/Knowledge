@@ -22,7 +22,7 @@
   "index_timeout_sekunden": 3600,
   "parallel": 3,
   "wiederholungen": 2,
-  "hoechstens_fragen_pro_runde": 0,
+  "hoechstens_fragen_pro_runde": 15,
   "holdout_alle": 5,
   "breite_pro_runde": 30,
   "paket_groesse": 40,

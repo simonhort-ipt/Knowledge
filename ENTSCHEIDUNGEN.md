@@ -21,7 +21,30 @@ Steckt eine Antwort in den Daten, soll das System sie verlässlich finden und be
 | Vermutete Verbindungen helfen beim Suchen, zählen nie als Beleg | Falsche Verbindungen verschlechtern Antworten |
 | Erlaubnisliste je Rolle statt Verbotsliste | Die Verbotsliste ließ sich über die Shell umgehen |
 | Vor dem Messen wird geprüft, ob der Wächter wirklich lief | Vorgaben einer Firma können Hooks abschalten, ohne dass man es merkt |
+| Keine Fehlerhilfe zum Nachlesen, das Werkzeug löst oder erklärt Probleme dort, wo sie auftreten | Was in einer Anleitung stehen muss, fehlt im Werkzeug |
+| Projekte liegen direkt im Benutzerordner | Dokumente und Desktop werden in Firmen oft in die Cloud hochgeladen |
+| Aktualisieren führt neue Fassung und Änderungen des Bauers zusammen, Regeln und Messung gelten immer neu | Sonst gehen Verbesserungen unbemerkt verloren oder Sperren veralten |
 | `wissen/` nicht im Git | Messdateien hätten das Zurücknehmen blockiert |
+
+## Aufbau des Netzes
+- Lange Seiten werden an Überschriften geteilt, Tabellenzeilen, Aufgaben und Entscheidungen sind einzeln auffindbar.
+- Chatnachrichten werden zu Gesprächen gebündelt und mit ihrem Zusammenhang gefunden.
+- Feste Verbindungen kommen nur aus den Rohdaten und tragen ihre Begründung.
+- Das Netz wird immer aus allen Rohdaten neu gebaut. Alte Exporte deshalb nie löschen.
+
+## Grenzen
+- Wächter und Lesesperre schützen vor Versehen und Abkürzungen, ersetzen aber keine Zugriffsrechte des Betriebssystems.
+- Der Code prüft, ob ein Zitat echt ist und gelesen wurde, nicht sicher, ob die Aussage daraus folgt.
+- Analyst, Entdecker, Fragensteller und Gegenprüfer lesen freigegebene Rohdaten direkt.
+- Bilder und Anhänge werden nicht gelesen.
+- Dauerbetrieb (`/loop /runde` beim Architekten) endet nach sieben Tagen. Rechner und Terminals müssen anbleiben.
+
+## Einstellungen in `team.json`
+Das Menü stellt Freigaben und Verbrauch ein. Von Hand, für Fortgeschrittene:
+- `nicht_sichten`: Quellen, die der Entdecker nicht wie Text liest, etwa Commits.
+- `holdout_alle`: alle wie viel Runden die geheimen und alle eigenen Fragen gemessen werden.
+- `wiederholungen`, `parallel`, `breite_pro_runde`, `paket_groesse`: Gründlichkeit und Kosten.
+- `folgerung_pruefen`: zweiter Aufruf je Antwort, der prüft, ob die Aussage aus dem Zitat folgt.
 
 ## Verworfen
 - **Graphdatenbank:** Eine Verbindungstabelle in SQLite reicht.

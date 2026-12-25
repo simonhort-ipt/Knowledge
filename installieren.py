@@ -5,10 +5,12 @@
   python installieren.py NEUER_ORDNER --demo               mit künstlichen Daten, sofort startklar
   python installieren.py ORDNER --aktualisieren            neue Version einspielen, geänderte Dateien als .alt sichern
 """
-import argparse, json, shutil, subprocess, sys
+import argparse, json, os, shutil, subprocess, sys
 from pathlib import Path
 
 VORLAGE = Path(__file__).resolve().parent / "vorlage"
+SCHUTZ = (".claude/", "pruefstand.py")                 # Regeln und Messung gelten immer in der neuen Fassung
+NUTZERDATEN = ("team.json", "synonyme.json", "themen.json")
 ROLLEN = ["pruefer", "analyst", "entdecker", "bauer", "architekt"]
 
 
@@ -25,6 +27,37 @@ def regelpfad(p):
     """Absoluter Pfad in der Schreibweise der Berechtigungsregeln: //home/x oder //c/x."""
     x = p.as_posix()
     return f"//{x[0].lower()}{x[2:]}" if x[1:2] == ":" else "/" + x
+
+
+def vorlagen(ziel):
+    """Jede Datei der Vorlage: (Name, Vorlage, Ort im Projekt, zuletzt eingespielte Fassung)."""
+    pruef = ziel.parent / f"{ziel.name}-pruefstand"
+    for art, nach in (("projekt", ziel), ("pruefstand", pruef)):
+        for q in sorted((VORLAGE / art).rglob("*")):
+            if q.is_file() and "__pycache__" not in q.parts:
+                rel = q.relative_to(VORLAGE / art)
+                yield rel.as_posix(), q, nach / rel, pruef / ".vorlage" / art / rel
+
+
+def inhalt(p):
+    return p.read_bytes().replace(b"\r\n", b"\n") if p.exists() else None
+
+
+def veraltet(ziel):
+    return any(inhalt(b) != inhalt(q) for _, q, _, b in vorlagen(ziel))
+
+
+def fuehre_zusammen(z, b, q):
+    """Neue Fassung und Änderungen des Bauers. None, wenn beides nicht zusammenpasst."""
+    r = subprocess.run(["git", "merge-file", "-p", str(z), str(b), str(q)], capture_output=True)
+    if r.returncode:
+        return None
+    try:
+        if z.suffix == ".py":
+            compile(r.stdout, str(z), "exec")
+    except (SyntaxError, ValueError):
+        return None
+    return r.stdout
 
 
 def demo_anlegen(ziel, pruef, cfg):
@@ -76,22 +109,32 @@ def main():
         sys.exit(f"Abbruch, nichts geändert: settings.local.json, tasks.json oder team.json ist kein reines JSON ({e}).\n"
                  "Kommentare entfernen und erneut starten.")
 
-    behalten, ersetzt = [], []
-    for wurzel, nach in ((VORLAGE / "projekt", ziel), (VORLAGE / "pruefstand", pruef)):
-        for q in wurzel.rglob("*"):
-            if q.is_file() and "__pycache__" not in q.parts:
-                z = nach / q.relative_to(wurzel)
-                if z.exists():
-                    if z.read_bytes() == q.read_bytes():
-                        continue
-                    if not neu_version or q.name in ("team.json", "synonyme.json", "themen.json"):
-                        if q.name != "team.json":
-                            behalten.append(str(z))
-                        continue
-                    shutil.copyfile(z, z.with_name(z.name + ".alt"))
-                    ersetzt.append(z)
-                z.parent.mkdir(parents=True, exist_ok=True)
+    behalten, offen = [], []
+    for name, q, z, b in vorlagen(ziel):
+        neu, war, basis = inhalt(q), inhalt(z), inhalt(b)
+        if war is None or not neu_version and war == neu:
+            z.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(q, z)
+        elif war == neu:
+            pass
+        elif q.name in NUTZERDATEN or not neu_version:
+            if q.name != "team.json":
+                behalten.append(str(z))
+        elif war == basis:
+            shutil.copyfile(q, z)
+        elif neu == basis and not name.startswith(SCHUTZ):
+            pass                                          # nur der Bauer hat geändert, das bleibt
+        else:
+            beides = fuehre_zusammen(z, b, q) if basis is not None and not name.startswith(SCHUTZ) else None
+            shutil.copyfile(z, z.with_name(z.name + ".alt"))
+            if beides is None:
                 shutil.copyfile(q, z)
+                if not name.startswith(SCHUTZ):
+                    offen.append(name)
+            else:
+                z.write_bytes(beides)
+        b.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(q, b)
     for o in (geheim, ziel / "wissen/auftraege", ziel / "wissen/berichte", ziel / "netz/adapter"):
         o.mkdir(parents=True, exist_ok=True)
 
@@ -131,8 +174,9 @@ def main():
         args = ["--agent", r, "--name", r, "--strict-mcp-config"] + (["/runde"] if r == "architekt" else [])
         if r in ("pruefer", "analyst"):
             args += ["--add-dir", f"../{pruef.name}"]
-        umgebung = {"NETZ_SPERRE": str(ziel), "PYTHONPATH": str(ziel / ".claude/sperre")} if r == "bauer" else {}
-        neu.append({"label": n, **({"options": {"env": umgebung}} if umgebung else {}), "type": "shell", "command": "claude", "args": args, "isBackground": True,
+        umgebung = {"PATH": f"{Path(sys.executable).parent}{os.pathsep}${{env:PATH}}",     # damit jede Session python findet
+                    **({"NETZ_SPERRE": str(ziel), "PYTHONPATH": str(ziel / ".claude/sperre")} if r == "bauer" else {})}
+        neu.append({"label": n, "options": {"env": umgebung}, "type": "shell", "command": shutil.which("claude") or "claude", "args": args, "isBackground": True,
                     "problemMatcher": [], "presentation": {"panel": "dedicated", "reveal": "always", "focus": r == "architekt"}})
     t["tasks"] = alt + neu + [{"label": "Start", "dependsOn": namen, "dependsOrder": "parallel", "problemMatcher": [], "group": {"kind": "build", "isDefault": True}},
         {"label": "Neue Fragen erzeugen", "type": "process", "command": sys.executable,
@@ -148,6 +192,8 @@ def main():
 
     if not (ziel / ".git").exists():
         subprocess.run(["git", "-C", str(ziel), "init", "-q"], check=True)
+        for k, v in (("core.longpaths", "true"), ("core.autocrlf", "false")):      # Windows: lange Pfade, keine umgeschriebenen Zeilenenden
+            subprocess.run(["git", "-C", str(ziel), "config", k, v], check=True)
     if not subprocess.run(["git", "-C", str(ziel), "config", "user.email"], capture_output=True).stdout.strip():
         for k, v in (("user.name", "Werkstatt"), ("user.email", "werkstatt@localhost")):      # nur für dieses Projekt
             subprocess.run(["git", "-C", str(ziel), "config", k, v], check=True)
@@ -164,10 +210,8 @@ def main():
         if not fertig:
             print("Bitte einmal selbst committen: git add -A, dann git commit -m start (Git-Name fehlt vermutlich).")
 
-    if ersetzt:
-        print("Ersetzt, dein bisheriger Stand liegt als .alt daneben:\n" + "\n".join(f"  {z}" for z in ersetzt)
-              + "\nHat der Bauer daran etwas verbessert, ist das jetzt nicht mehr aktiv. Claude im Werkzeugordner bitten, es wieder einzubauen."
-              + f"\nDanach: python start.py \"{ziel}\"")
+    for d in offen:
+        print(f"Offen: {d}")
     print(f"Fertig.\n  Projekt:    {ziel}\n  Prüfstand:  {pruef}\n  Geheim:     {geheim}")
     if behalten:
         print("Schon vorhanden und unverändert gelassen (neue Version einspielen mit --aktualisieren):\n  " + "\n  ".join(behalten))

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Führt dich Schritt für Schritt von den Daten bis zum Start. Jederzeit abbrechbar: Neu gestartet geht es dort weiter.
 
-  python start.py            fragt alles ab
-  python start.py --daten PFAD --fragen PFAD     nur die beiden Pfade angeben, der Rest läuft fast von selbst
-  python start.py ORDNER     Einrichtung in diesem Projekt fortsetzen
+  python start.py            fragt alles ab und zeigt danach, was du tun kannst
+  python start.py ORDNER --daten PFAD --fragen PFAD     für einen eigenen Projektordner
 """
-import argparse, json, os, re, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HIER = Path(__file__).resolve().parent
+HEIM = Path(os.environ.get("WERKSTATT_HEIM") or Path.home())     # bewusst nicht unter Dokumente: Das liegt oft in OneDrive
 MINDEST = (2, 1, 234) if os.name == "nt" else (2, 1, 224)
 HEIKEL = re.compile(r"chat|teams|mail|outlook|kalender|calendar|termin|meeting|transk|transcript|person|recap|notiz|note|nachricht|message|slack|kontakt|copilot|aufzeichn|recording", re.I)
 VERGEBEN = {"person", "zaehlung", "con", "aux", "nul", "prn"}
@@ -92,6 +92,34 @@ class Einrichtung:
             raise Stopp(r.stderr.strip() or r.stdout.strip())
         print(f"Angelegt: {self.ziel}")
 
+    def aktualisieren(self):
+        """Neues Werkzeug, altes Projekt: einspielen und Verbesserungen des Bauers behalten."""
+        sys.path.insert(0, str(HIER))
+        import installieren
+        if installieren.veraltet(self.ziel) and ja("Das Werkzeug ist neuer als dein Projekt. Agenten beenden und jetzt aktualisieren?", True):
+            r = subprocess.run([sys.executable, str(HIER / "installieren.py"), str(self.ziel), "--aktualisieren"],
+                               capture_output=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+            if r.returncode:
+                raise Stopp(r.stderr.strip() or r.stdout.strip())
+            offen = re.findall(r"^Offen: (.*)$", r.stdout, re.M)
+            for d in offen:
+                self.notiz(f"In {d}.alt steht der Stand vor der Aktualisierung. Der Bauer soll seine Verbesserungen daraus wieder einbauen, danach messen.")
+            print("Aktualisiert." + (" Der Architekt lässt frühere Verbesserungen des Bauers wieder einbauen." if offen else ""))
+            self.speichern("Werkzeug aktualisiert")
+
+    def notiz(self, text):
+        """Auftrag des Nutzers, den der Architekt vor der nächsten Runde liest."""
+        p = self.ziel / "wissen/NUTZER.md"
+        p.parent.mkdir(exist_ok=True)
+        with p.open("a", encoding="utf-8") as h:
+            h.write(f"- {time.strftime('%Y-%m-%d %H:%M')} {text}\n")
+
+    def speichern(self, text):
+        self.lauf("git", "add", "-A")
+        r = self.lauf("git", "commit", "-qm", text)
+        if r.returncode and self.lauf("git", "status", "--porcelain").stdout.strip():
+            raise Stopp("Git konnte nicht speichern: " + (r.stderr or r.stdout).strip()[-300:])
+
     # ---------- 3. Daten ----------
     def daten(self):
         cfg = lies(self.team)
@@ -108,64 +136,55 @@ class Einrichtung:
                 print("Diese Ordner gehören zu keiner Quelle und werden nicht gelesen: " + ", ".join(neu[:10])
                       + "\nNeue Exporte bitte in den Ordner ihrer Quelle legen.")
             return
-        if self.p_daten:
-            return self.daten_aus_pfad(cfg)
-        print("Gib mir die Ordner mit deinen Rohdaten. Sie bleiben, wo sie sind, und werden nur gelesen.\n"
-              "Du kannst jede Quelle einzeln angeben oder einen Sammelordner mit Unterordnern.\n")
-        quellen = {}
-        while True:
-            p = pfad("Pfad zum Datenordner" + (", leer = fertig" if quellen else ""), leer_ok=bool(quellen))
-            if p is None:
+        quellen, p = {}, self.p_daten
+        if not p:
+            print("Zieh den Ordner mit deinen Daten in dieses Fenster. Am besten hat jede Quelle darin einen eigenen Unterordner.\n"
+                  "Die Daten bleiben, wo sie sind, und werden nur gelesen.\n")
+        while p or not self.p_daten:
+            p = p or pfad("Datenordner" + (", leer = fertig" if quellen else ""), leer_ok=bool(quellen))
+            if not p:
                 break
             if in_(p, self.ziel) or in_(self.ziel, p):
+                if self.p_daten:
+                    raise Stopp("Der Datenordner überschneidet sich mit dem neuen Projekt.")
                 print("  Dieser Ordner überschneidet sich mit dem neuen Projekt. Bitte nur die reinen Daten angeben.")
-                continue
-            unter = sorted(x for x in p.iterdir() if x.is_dir() and not x.name.startswith("."))
-            if len(unter) > 1:
-                print("  Unterordner: " + ", ".join(x.name for x in unter))
-            einzeln = len(unter) > 1 and ja("  Ist jeder Unterordner eine eigene Quelle?", True)
-            for x in unter if einzeln else [p]:
-                if x in quellen.values():
-                    continue
-                if einzeln and not ja(f"  {x.name} aufnehmen?", True):
-                    continue
-                name = re.sub(r"[^a-z0-9]+", "_", x.name.casefold()).strip("_") or "quelle"
-                while True:
-                    name = frage(f"  Kurzname für {x.name}", name).casefold()
-                    if re.fullmatch(r"[a-z][a-z0-9_]{0,30}", name) and name not in quellen and name not in VERGEBEN:
-                        break
-                    print("  Bitte nur Kleinbuchstaben, Ziffern und _, noch nicht vergeben.")
-                    name = "quelle"
-                quellen[name] = x
-        print("\nFreigabe: Freigegebene Inhalte werden von Claude verarbeitet. Bei Chats, Mails, Terminen und Transkripten\n"
-              "brauchst du dafür die Zustimmung von IT und Datenschutz. Ohne Freigabe bleibt die Quelle gesperrt.\n")
-        frei = [q for q in quellen if ja(f"  {q}: für Claude freigegeben?", False if HEIKEL.search(q) else None)]
-        if not frei:
-            raise Stopp("Ohne freigegebene Quelle geht es nicht weiter. Starte neu, sobald eine geklärt ist.")
-        alt = pfad("\nPfad zum alten Repo, hilft beim Verstehen der Formate (leer = keins)", leer_ok=True)
-        cfg.update(rohdaten={q: str(p) for q, p in quellen.items()}, freigabe=frei, altes_repo=str(alt) if alt else "")
-        schreib(self.team, cfg)
+            else:
+                self.erkenne(p, quellen)
+            p = None
+            if self.p_daten:
+                break
+        cfg.update(rohdaten={q: str(x) for q, x in quellen.items()}, altes_repo=str(self.p_alt) if self.p_alt else "")
+        self.freigeben(cfg)
 
-    def daten_aus_pfad(self, cfg):
-        """Ein Sammelordner: Quellen selbst erkennen, danach nur noch die Freigabe erfragen."""
-        p = self.p_daten
-        if in_(p, self.ziel) or in_(self.ziel, p):
-            raise Stopp("Der Datenordner überschneidet sich mit dem neuen Projekt.")
+    def erkenne(self, p, quellen):
+        """Jeder Unterordner ist eine Quelle, sonst der ganze Ordner."""
         inhalt = [x for x in sorted(p.iterdir()) if not x.name.startswith(".")]
-        unter, quellen = [x for x in inhalt if x.is_dir()], {}
+        unter = [x for x in inhalt if x.is_dir()]
         for x in unter if len(unter) > 1 else [p]:
+            if x in quellen.values():
+                continue
             name = basis = re.sub(r"^[^a-z]+", "", re.sub(r"[^a-z0-9]+", "_", x.name.casefold()).strip("_"))[:28] or "quelle"
             n = 2
             while name in quellen or name in VERGEBEN:
                 name, n = f"{basis}_{n}", n + 1
             quellen[name] = x
-        print("Erkannte Quellen:")
-        for q, x in quellen.items():
-            print(f"  {q:<20} {'heikel ' if HEIKEL.search(q) else '       '} {x}")
         lose = [x.name for x in inhalt if x.is_file()]
         if len(unter) > 1 and lose:
-            print("  Nicht dabei, weil sie lose im Ordner liegen: " + ", ".join(lose[:10]) + (" ..." if len(lose) > 10 else ""))
-        vorschlag = [q for q in quellen if not HEIKEL.search(q)]
+            print("  Diese Dateien liegen lose im Ordner und gehören zu keiner Quelle: " + ", ".join(lose[:10]) + (" ..." if len(lose) > 10 else ""))
+            if not ja("  Ohne sie weitermachen?", True):
+                raise Stopp("Leg sie in den Unterordner ihrer Quelle und starte dann neu.")
+
+    def freigeben(self, cfg):
+        """Fragt, was Claude lesen darf. Heikles ist nie vorgeschlagen."""
+        quellen = {q: Path(x) for q, x in cfg["rohdaten"].items()}
+        def heikel(q):                                      # auch, wenn nur der Inhalt danach aussieht
+            return bool(HEIKEL.search(q) or HEIKEL.search(quellen[q].name)
+                        or any(HEIKEL.search(x.name) for n, x in zip(range(2000), quellen[q].rglob("*"))))
+        kritisch = {q for q in quellen if heikel(q)}
+        print("Erkannte Quellen:")
+        for q, x in quellen.items():
+            print(f"  {q:<20} {'heikel ' if q in kritisch else '       '} {x}")
+        vorschlag = cfg.get("freigabe") or [q for q in quellen if q not in kritisch]
         print("\nFreigabe: Freigegebene Inhalte verarbeitet Claude. Für heikle Quellen (Chats, Mails, Termine, Transkripte, Notizen)\n"
               "brauchst du die Zustimmung von IT und Datenschutz. Alles andere bleibt für jeden Agenten gesperrt.")
         while True:
@@ -180,7 +199,7 @@ class Einrichtung:
             if frei and not fremd:
                 break
             print("  " + (f"Unbekannt: {', '.join(fremd)}" if fremd else "Bitte mindestens eine Quelle nennen."))
-        cfg.update(rohdaten={q: str(x) for q, x in quellen.items()}, freigabe=frei, altes_repo=str(self.p_alt) if self.p_alt else "")
+        cfg["freigabe"] = frei
         schreib(self.team, cfg)
         print("Freigegeben: " + ", ".join(frei) + ". Gesperrt: " + (", ".join(q for q in quellen if q not in frei) or "keine"))
 
@@ -191,7 +210,7 @@ class Einrichtung:
             return
         cfg = lies(self.team)
         roh = [Path(p) for p in cfg["rohdaten"].values()]
-        print("Gib mir deine Testfragen mit Musterantworten, mindestens 8. Datei oder Ordner, Format egal.\n"
+        print("Zieh die Datei mit deinen Testfragen und Musterantworten in dieses Fenster, mindestens 8 Fragen, Format egal.\n"
               "Ich lege eine Kopie in einen geschützten Ordner und sperre das Original für die Agenten.\n")
         while True:
             p, self.p_fragen = self.p_fragen or pfad("Pfad zu den Fragen", datei_ok=True), None
@@ -256,7 +275,7 @@ class Einrichtung:
         while fehler:
             print("Jetzt übernimmt Claude: Es liest die Formate und schließt die Daten an. Deine Fragen sieht diese Session nicht.\n"
                   "Beim ersten Mal bitte bestätigen, dass du dem Ordner vertraust. Am Ende gibst du /exit ein,\n"
-                  "dann geht es hier von selbst weiter.\n\nOffen: " + fehler + "\n")
+                  "dann geht es hier von selbst weiter.\n\nOffen: " + kurz(fehler) + "\n")
             if not ja("Claude jetzt starten?", True):
                 raise Stopp("Pausiert.")
             self.sitzung("einrichter", "einrichten", fehler)
@@ -268,7 +287,7 @@ class Einrichtung:
             print(f"Achtung: {liegen[1]} Dateien liest niemand. Bei Bildern und Anhängen ist das in Ordnung, bei neuen Exporten nicht. Liste: python netz/netz.py zustand")
         fehler = self.fehler_fragen()
         while fehler:
-            print("\nJetzt bereitet eine zweite, getrennte Session deine Fragen auf. Sie zeigt dir nur unklare Fälle und eine Stichprobe.\n\nOffen: " + fehler + "\n")
+            print("\nJetzt bereitet eine zweite, getrennte Session deine Fragen auf. Sie zeigt dir nur unklare Fälle und eine Stichprobe.\n\nOffen: " + kurz(fehler) + "\n")
             if not ja("Claude jetzt starten?", True):
                 raise Stopp("Pausiert.")
             self.sitzung("aufbereiter", "fragen-aufbereiten", fehler)
@@ -341,55 +360,168 @@ class Einrichtung:
         self.zugriff()
         self.shell_sperren()
         shutil.rmtree(self.ziel / ".netz/waechter", ignore_errors=True)     # Spuren dieser Probe, gezählt wird nur echtes Claude Code
-        self.lauf("git", "add", "-A")
-        r = self.lauf("git", "commit", "-qm", "Einrichtung abgeschlossen")
-        if r.returncode and self.lauf("git", "status", "--porcelain").stdout.strip():
-            raise Stopp("Git konnte nicht speichern. Meist fehlt der Name: git config --global user.name \"Dein Name\" und "
-                        "git config --global user.email \"du@firma\"\n" + r.stderr.strip()[-300:])
+        self.speichern("Einrichtung abgeschlossen")
         print("\nEine Probefrage mit dem echten Claude. Dabei prüfe ich auch, ob Claude Code die Sperren wirklich lädt. Das dauert ein bis zwei Minuten ...")
         ok, t = self.stand("pruefen")
+        if not ok and "lädt den Wächter nicht" in t and ja("Claude Code vertraut dem Projektordner noch nicht. Ich öffne es: Vertrauen bestätigen, dann /exit. Bereit?", True):
+            subprocess.run(claude(), cwd=self.ziel)
+            ok, t = self.stand("pruefen")
         if not ok:
             raise Stopp("Die Probefrage klappt noch nicht.\n" + t[-800:])
         print(t)
+        (self.ziel / ".netz/fertig").write_text("", encoding="utf-8")
         print(f"""
 === Alles bereit ===
 
-Was der Start tut: Fünf Agenten öffnen sich in VS Code. Der Architekt misst zuerst den Ausgangswert und führt
-eine Runde durch. Danach wartet er auf dich. Dauerbetrieb startest du bei ihm mit /loop /runde
-Fragt ein Terminal beim ersten Mal, ob du dem Ordner vertraust, bestätige das: Erst dann gelten die Sperren.
+In VS Code Strg+Umschalt+B drücken (Mac: Cmd+Umschalt+B). Fünf Agenten öffnen sich, der Architekt misst den Ausgangswert
+und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein Terminal, ob du dem Ordner vertraust: ja.""")
+        self.vscode()
 
-Zum Starten in VS Code: Strg+Umschalt+B (Mac: Cmd+Umschalt+B)
-Projektordner: {self.ziel}""")
+    def vscode(self):
         code = shutil.which("code")
-        if code and not os.environ.get("WERKSTATT_CLAUDE") and ja("\nVS Code jetzt öffnen?", True):
+        if not code:
+            print(f"VS Code öffnen und diesen Ordner wählen: {self.ziel}")
+        elif not os.environ.get("WERKSTATT_CLAUDE") and ja("\nVS Code jetzt öffnen?", True):
             subprocess.run([code, str(self.ziel)])
+
+    # ---------- Menü ----------
+    def einrichten(self):
+        for n, text, tu in ((3, "Daten", self.daten), (4, "Fragen", self.fragen), (5, "Anschließen", self.anschliessen), (6, "Prüfen und starten", self.abschluss)):
+            titel(n, text)
+            tu()
+
+    def neue_daten(self):
+        print("Leg neue Exporte in den Ordner ihrer Quelle, als neue Datei oder neuen Unterordner. Alte bitte nicht löschen,\ndas Netz wird immer aus allem neu gebaut.\n")
+        for q, x in lies(self.team)["rohdaten"].items():
+            print(f"  {q:<20} {x}")
+        if ja("\nLiegt alles bereit?", True):
+            self.daten()
+            self.anschliessen()
+            self.notiz("Neue Daten sind da. Bitte ohne Codeänderung messen und annehmen, dann weiterarbeiten.")
+            self.abschluss()
+
+    def freigabe_aendern(self):
+        self.freigeben(lies(self.team))
+        self.notiz("Die Freigaben haben sich geändert. Bitte ohne Codeänderung messen und annehmen, dann weiterarbeiten.")
+        self.anschliessen()
+        self.abschluss()
+
+    def verbrauch(self):
+        print(self.stand("runde", "--nur-schaetzen")[1])
+        stufen = {"Sparsam": (10, 8), "Normal": (15, 15), "Gründlich, misst jede Runde alle Fragen": (0, 15)}
+        w = waehle("Wie viel darf eine Runde verbrauchen?", list(stufen))
+        fragen, stuecke = stufen[w]
+        schreib(self.team, {**lies(self.team), "hoechstens_fragen_pro_runde": fragen, "sichten_pro_auftrag": stuecke})
+        self.speichern("Verbrauch eingestellt")
+        print("Gespeichert, gilt ab der nächsten Runde.")
+
+    def neue_fragen(self):
+        print("Claude denkt sich Fragen zu deinen Daten aus, eine unabhängige Session prüft sie. Das lohnt sich, wenn deine eigenen gelöst sind.")
+        if ja("Starten?", True):
+            r = subprocess.run([sys.executable, str(self.pruef / "pruefstand.py"), "neue-fragen"], cwd=self.ziel, env={**os.environ, "PYTHONUTF8": "1"})
+            if r.returncode == 0:
+                self.notiz("Es gibt ein neues Fragenpaket. Bitte ohne Codeänderung messen und annehmen, dann weiterarbeiten.")
+
+    def problem(self):
+        print("Ich sammle Zahlen und Fehlerarten, keine Inhalte ...")
+        r = subprocess.run([sys.executable, str(HIER / "diagnose.py"), str(self.ziel)], capture_output=True, encoding="utf-8", errors="replace",
+                           env={**os.environ, "PYTHONUTF8": "1"})
+        print(r.stdout + r.stderr)
+        (HIER / "diagnose.txt").write_text(r.stdout + r.stderr, encoding="utf-8")
+        text = frage("Was ist passiert? Ein Satz genügt, leer = nur ansehen")
+        if text:
+            subprocess.run([*claude(), "--strict-mcp-config", f"Der Nutzer braucht Hilfe mit dem Projekt {self.ziel}. Der Zustand steht in diagnose.txt. Problem: {text}"], cwd=HIER)
+
+
+def kurz(t):
+    """Für Menschen: ohne Python-Innereien, nur die letzte Zeile mit dem Grund."""
+    return "Ein Skript läuft noch nicht durch. " + t.strip().splitlines()[-1][:300] if "File \"" in t else t
+
+
+def waehle(text, punkte):
+    print("\n" + text + "\n")
+    for n, p in enumerate(punkte, 1):
+        print(f"  {n}  {p}")
+    while True:
+        a = frage("\nNummer", "1")
+        if a.isdigit() and 1 <= int(a) <= len(punkte):
+            return punkte[int(a) - 1]
+
+
+# ---------- 1. Voraussetzungen ----------
+def pfade_auffrischen():
+    dazu = [Path(sys.executable).parent, Path.home() / ".local/bin"]     # die Agenten rufen "python" auf
+    if os.name == "nt":
+        import winreg
+        for wurzel, ort in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"), (winreg.HKEY_CURRENT_USER, "Environment")):
+            try:
+                with winreg.OpenKey(wurzel, ort) as k:
+                    dazu += [Path(os.path.expandvars(x)) for x in winreg.QueryValueEx(k, "Path")[0].split(";") if x.strip()]
+            except OSError:
+                pass
+        dazu += [Path(os.environ.get(v, "")) / o for v, o in (("APPDATA", "npm"), ("LOCALAPPDATA", "Microsoft/WinGet/Links"), ("LOCALAPPDATA", "Programs/Microsoft VS Code/bin"),
+                                                             ("ProgramFiles", "Git/cmd"), ("ProgramFiles", "Microsoft VS Code/bin")) if os.environ.get(v)]
+    jetzt = os.environ.get("PATH", "").split(os.pathsep)
+    vorn = [str(dazu[0])] if str(dazu[0]) not in jetzt[:1] else []       # vor den Platzhalter aus dem Microsoft Store
+    os.environ["PATH"] = os.pathsep.join(vorn + jetzt + [str(x) for x in dazu[1:] if str(x) not in jetzt and x.is_dir()])
+
+
+def besorge(name, was, paket, link):
+    """Findet ein Programm oder bietet an, es zu installieren."""
+    pfade_auffrischen()
+    if shutil.which(name):
+        return True
+    winget = shutil.which("winget") if os.name == "nt" else None
+    if winget and ja(f"{was} fehlt. Jetzt installieren?", True):
+        subprocess.run([winget, "install", "-e", "--id", paket])
+        pfade_auffrischen()
+        if shutil.which(name):
+            return True
+        print("Das hat nicht geklappt. Vielleicht installiert in deiner Firma nur die IT Programme.")
+    print(f"{was} bitte installieren oder bei der IT anfragen: {link}")
+    return False
 
 
 def voraussetzungen():
-    fehlt = []
-    if sys.version_info < (3, 10):
-        fehlt.append("Python ab 3.10")
-    if not shutil.which("git"):
-        fehlt.append("Git: https://git-scm.com")
-    try:                                        # die Agenten rufen "python" auf, der Platzhalter von Windows zählt nicht
-        da = subprocess.run([shutil.which("python") or "python", "-c", "print(6*7)"], capture_output=True, encoding="utf-8", errors="replace").stdout.strip() == "42"
+    c, da = claude(), True
+    if not os.environ.get("WERKSTATT_CLAUDE"):
+        da = besorge("git", "Git", "Git.Git", "https://git-scm.com") & besorge("claude", "Claude Code als Kommandozeile", "Anthropic.ClaudeCode", "https://code.claude.com/docs/en/setup")
+        besorge("code", "VS Code", "Microsoft.VisualStudioCode", "https://code.visualstudio.com")
+        c = claude()
+    try:
+        r = subprocess.run([shutil.which("python") or "python", "-c", "print(6*7)"], capture_output=True, encoding="utf-8", errors="replace").stdout.strip()
     except OSError:
+        r = ""
+    if r != "42":
         da = False
+        print("Den Befehl python gibt es auf diesem Rechner nicht, die Agenten brauchen ihn. Bitte Python neu installieren: https://www.python.org/downloads")
     if not da:
-        fehlt.append("Der Befehl python: Die Agenten benutzen ihn. Siehe HILFE.md, erste Zeile")
-    c = claude()
-    if not c:
-        fehlt.append("Claude Code als Kommandozeile: https://code.claude.com/docs/en/setup (das VS-Code-Plugin allein reicht nicht)")
-    else:
-        m = re.search(r"(\d+)\.(\d+)\.(\d+)", subprocess.run([*c, "--version"], capture_output=True, encoding="utf-8", errors="replace").stdout or "")
-        if m and tuple(map(int, m.groups())) < MINDEST:
-            fehlt.append(f"Claude Code ab {'.'.join(map(str, MINDEST))}, du hast {m[0]}. Aktualisieren mit: claude update")
-        t = subprocess.run([*c, "auth", "status"], capture_output=True, encoding="utf-8", errors="replace").stdout or ""
-        if '"loggedIn": false' in t and '"apiProvider": "firstParty"' in t:      # andere Zugänge der Firma prüft erst die Probefrage
-            fehlt.append("Anmeldung bei Claude Code: claude starten, mit dem Konto deines Arbeitgebers anmelden, /exit eingeben")
-    if fehlt:
-        raise Stopp("Es fehlt noch:\n- " + "\n- ".join(fehlt))
-    print("Python, Git und Claude Code sind da.")
+        raise Stopp("Sobald alles da ist, einfach neu starten.")
+    stand = lambda *a: subprocess.run([*c, *a], capture_output=True, encoding="utf-8", errors="replace").stdout or ""
+    zahl = lambda: (re.search(r"(\d+)\.(\d+)\.(\d+)", stand("--version")) or [None])
+    alt = lambda m: m[0] and tuple(map(int, m.groups())) < MINDEST
+    if alt(zahl()) and ja("Claude Code ist zu alt. Jetzt aktualisieren?", True):
+        subprocess.run([*c, "update"])
+        if alt(zahl()) and shutil.which("winget"):
+            subprocess.run([shutil.which("winget"), "upgrade", "-e", "--id", "Anthropic.ClaudeCode"])
+    if alt(zahl()):
+        raise Stopp(f"Claude Code ist zu alt, nötig ist {'.'.join(map(str, MINDEST))}. Vielleicht kann in deiner Firma nur die IT es aktualisieren.")
+    def draussen():
+        t = stand("auth", "status")
+        return '"loggedIn": false' in t and '"apiProvider": "firstParty"' in t      # andere Zugänge der Firma prüft erst die Probefrage
+    if draussen() and ja("Du bist bei Claude Code nicht angemeldet. Jetzt mit dem Konto deines Arbeitgebers anmelden?", True):
+        subprocess.run([*c, "auth", "login"])
+    if draussen():
+        raise Stopp("Ohne Anmeldung geht es nicht weiter. Starte neu, sobald du dich anmelden kannst.")
+    print("Alles da.")
+
+
+def menue(e):
+    e.aktualisieren()
+    punkte = {"Agenten starten": e.vscode, "Neue Daten einlesen": e.neue_daten, "Freigaben ändern": e.freigabe_aendern,
+              "Verbrauch einstellen": e.verbrauch, "Neue Testfragen erzeugen": e.neue_fragen, "Es klemmt: Claude um Hilfe bitten": e.problem}
+    print(f"Projekt: {e.ziel}")
+    punkte[waehle("Was möchtest du tun?", list(punkte))]()
 
 
 def main():
@@ -414,29 +546,40 @@ def main():
         titel(1, "Voraussetzungen")
         voraussetzungen()
         titel(2, "Projekt")
-        ziel = Path(a.projekt or (str(HIER.parent / "Wissensnetz") if a.daten else None) or
-                    frage("Wo soll das neue Projekt liegen?", str(HIER.parent / "Wissensnetz")).strip("\"'")).expanduser().resolve()
+        ziel, demo = Path(a.projekt.strip("\"'")).expanduser().resolve() if a.projekt else None, None
+        if not ziel:
+            eigen, probe = HEIM / "Wissensnetz", HEIM / "Wissensnetz-Demo"
+            fertig = [p for p in (eigen, probe) if (p / ".netz/fertig").exists()]
+            if a.daten or ((eigen / "netz/netz.py").exists() and eigen not in fertig):
+                ziel, demo = eigen, False                   # angefangene Einrichtung geht vor
+            elif not fertig:
+                demo = waehle("Womit möchtest du anfangen?", ["Ausprobieren mit künstlichen Daten (empfohlen)", "Gleich mit eigenen Daten"]).startswith("Aus")
+                ziel = probe if demo else eigen
+            elif eigen not in fertig:
+                w = waehle("Was möchtest du tun?", ["Demo weiter ansehen", "Eigene Daten einrichten"])
+                ziel, demo = (probe, True) if w.startswith("Demo") else (eigen, False)
+            else:
+                ziel = eigen
+            if ziel in fertig and not a.daten:
+                return menue(Einrichtung(ziel))
         e = Einrichtung(ziel, a.daten, a.fragen, a.altes_repo)
         if re.search(r"onedrive|dropbox|google drive|icloud", str(ziel), re.I) and not ja(
                 "Dieser Ordner wird vermutlich in eine Cloud hochgeladen, samt Netz und Fragen. Trotzdem hier anlegen?", False):
             raise Stopp("Bitte einen Ordner ohne Cloud-Abgleich wählen, unter Windows etwa: python start.py C:\\netz")
         if (ziel / "netz/netz.py").exists():
             print("Projekt gefunden, ich mache dort weiter.")
+            e.aktualisieren()
         else:
-            e.anlegen(not a.daten and ja("Zuerst mit künstlichen Daten ausprobieren? Empfohlen beim ersten Mal", True))
-        titel(3, "Daten")
-        e.daten()
-        titel(4, "Fragen")
-        e.fragen()
-        titel(5, "Anschließen")
-        e.anschliessen()
-        titel(6, "Prüfen und starten")
-        e.abschluss()
+            e.anlegen(demo if demo is not None else not a.daten and ja("Zuerst mit künstlichen Daten ausprobieren? Empfohlen beim ersten Mal", True))
+        e.einrichten()
     except (Stopp, KeyboardInterrupt) as x:
         print(f"\n{x or 'Abgebrochen.'}")
         if e and (e.ziel / "netz/netz.py").exists():
             rest = "".join(f' --{n} "{w}"' for n, w in (("daten", a.daten), ("fragen", a.fragen), ("altes-repo", a.altes_repo)) if w and "anderen Daten" not in str(x))
-            print(f'\nWeitermachen: python "{HIER / "start.py"}" "{e.ziel}"{rest}\nHakt es: HILFE.md')
+            if a.projekt or rest:
+                print(f'\nWeitermachen: python "{HIER / "start.py"}" "{e.ziel}"{rest}')
+            else:
+                print("\nWeitermachen: einfach neu starten.")
         sys.exit(1)
 
 

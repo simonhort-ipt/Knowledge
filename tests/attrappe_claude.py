@@ -1,5 +1,5 @@
 """Ersetzt Claude in den Tests. Benutzt die echten Werkzeuge, der erste Versuch ist teils absichtlich schlampig."""
-import json, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 for s in (sys.stdin, sys.stdout):
@@ -36,6 +36,9 @@ if sys.argv[1] == "richter":
     d = json.loads(text.split("\n\n", 1)[1])
     print(json.dumps({"fakten": [any(re.search(rf"(?<!\w){re.escape(x)}(?!\w)", d["antwort"]) for x in (p if isinstance(p, list) else [p])) for p in d["pflichtfakten"]], "widerspruch": False}))
     sys.exit()
+leer = os.environ.get("ATTRAPPE_LEER")            # spielt ein aufgebrauchtes Kontingent
+if leer and leer in text:
+    sys.exit("You've hit your usage limit")
 frage, zweiter = re.search(r"Frage: (.*)", text)[1], "Beanstandet" in text
 
 

@@ -13,7 +13,7 @@
 
 Nur Python-Standardbibliothek, ab Python 3.9.
 """
-import argparse, hashlib, json, os, random, re, secrets, shutil, subprocess, sys, tempfile, time, unicodedata
+import argparse, hashlib, json, os, random, re, secrets, shutil, subprocess, sys, tempfile, threading, time, unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -233,11 +233,42 @@ def verlust(f, e):
     return {"stufe": "antwort", "quellen": []}
 
 
-def messe(fragen, cfg, mal=1, befehl="antwort_befehl"):
-    """Mehrfach gemessen zählt das schlechteste Ergebnis: Nur was jedes Mal klappt, ist verlässlich."""
+LEER = "Das Kontingent ist aufgebraucht"             # so meldet es antworten.py
+
+
+def messe(fragen, cfg, mal=1, befehl="antwort_befehl", merke=None, stand=""):
+    """Mehrfach gemessen zählt das schlechteste Ergebnis: Nur was jedes Mal klappt, ist verlässlich.
+
+    merke: Datei für fertige Antworten. Bricht die Messung ab, geht sie beim selben Stand dort weiter.
+    """
     auftraege = [f for f in fragen for _ in range(mal)]
+    schluessel = [f"{fingerabdruck([f])}/{i % mal}" for i, f in enumerate(auftraege)]
+    fertig = lies_json(merke) if merke and merke.exists() else {}
+    fertig = fertig["antworten"] if fertig.get("stand") == stand else {}
+    schluss = threading.Event()
+
+    def eine(i):
+        if schluessel[i] in fertig:
+            return fertig[schluessel[i]]
+        if schluss.is_set():
+            return {"id": auftraege[i]["id"], "punkte": 0, "grund": LEER, "technisch": True}
+        e = bewerte(auftraege[i], cfg, befehl)
+        if LEER in e["grund"] or "nicht angemeldet" in e["grund"]:
+            schluss.set()
+        return e
+
     with ThreadPoolExecutor(max(1, int(cfg.get("parallel", 3)))) as ex:
-        alle = list(ex.map(lambda f: bewerte(f, cfg, befehl), auftraege))
+        alle = list(ex.map(eine, range(len(auftraege))))
+    if any(e.get("technisch") for e in alle) and not all(e.get("technisch") for e in alle):
+        for i, e in enumerate(alle):                     # Zeitüberschreitung und Überlast: noch einmal, einzeln
+            if e.get("technisch") and not schluss.is_set():
+                alle[i] = eine(i)
+    gut = {k: e for k, e in zip(schluessel, alle) if not e.get("technisch")}
+    if merke and gut:
+        schreib(merke, json.dumps({"stand": stand, "antworten": {**fertig, **gut}}, ensure_ascii=False))
+    if schluss.is_set():
+        grund = next(e["grund"] for e in alle if e.get("technisch") and e["grund"] != LEER)
+        raise Abbruch(f"{grund} {len(gut)} von {len(alle)} Antworten sind gespeichert, derselbe Befehl macht dort weiter.")
     aus = []
     for i in range(0, len(alle), mal):
         e = min(alle[i:i + mal], key=lambda x: x["punkte"])
@@ -468,12 +499,12 @@ OHNE_WAECHTER = ("Claude Code lädt den Wächter nicht, die Sperren wirken also 
                  "eigene Hooks nicht zu (disableAllHooks, allowManagedHooksOnly). Das kann nur die IT ändern.")
 
 
-def auswahl(fragen, basis, hoechstens):
+def auswahl(fragen, basis, hoechstens, zufall):
     """Sparmodus: Offenes und Schwankendes immer, vom Rest eine Zufallsauswahl. Alles andere behält sein letztes Ergebnis."""
     alt = {e["id"]: e for e in basis["ergebnisse"]}
     muss = [f for f in fragen if f["id"] not in alt or alt[f["id"]]["punkte"] < 2 or alt[f["id"]].get("schwankt")]
     rest = [f for f in fragen if f not in muss]
-    dazu = random.SystemRandom().sample(rest, min(len(rest), max(3, hoechstens - len(muss))))
+    dazu = zufall.sample(rest, min(len(rest), max(3, hoechstens - len(muss))))
     messen = [f for f in fragen if f in muss or f in dazu]
     return messen, [{**alt[f["id"]], "uebernommen": True} for f in fragen if f not in messen]
 
@@ -497,6 +528,7 @@ def cmd_runde(a):
         if sauberer_stand() != commit:
             raise Abbruch("Der Index-Aufbau hat den Git-Stand verändert.")
     verlauf = lies_jsonl(VERLAUF)
+    zufall = random.Random(f"{commit}{len(verlauf)}")             # nach einem Abbruch dieselbe Auswahl
     n = verlauf[-1]["runde"] + 1 if verlauf else 0
     basis, fp = (lies_json(BASIS) if BASIS.exists() else None), fingerabdruck(fragen)
     gross = a.holdout or n % int(cfg.get("holdout_alle", 5)) == 0
@@ -510,23 +542,25 @@ def cmd_runde(a):
     neue = [f for f in breite if schluessel[f["id"]] not in stand]
     bekannt = [f for f in breite if schluessel[f["id"]] in stand]
     if not gross:
-        bekannt = random.SystemRandom().sample(bekannt, min(len(bekannt), int(cfg.get("breite_pro_runde", 30))))
+        bekannt = zufall.sample(bekannt, min(len(bekannt), int(cfg.get("breite_pro_runde", 30))))
 
     mal, spar = int(cfg.get("wiederholungen", 2)), int(cfg.get("hoechstens_fragen_pro_runde") or 0)
     messen, behalten = fragen, []
     if spar and basis and basis["fragen"] == fp and not gross:
-        messen, behalten = auswahl(fragen, basis, spar)
+        messen, behalten = auswahl(fragen, basis, spar, zufall)
     geheime = len(lies_jsonl(HOLDOUT)) + len(lies_jsonl(BREITE_GEHEIM)) if gross else 0
     print("Diese Runde: " + schaetzung(len(messen) * mal + len(neue) + len(bekannt) + geheime, verlauf), flush=True)
     if a.nur_schaetzen:
         return
-    erg = messe(messen, cfg, mal)
+    teil = HIER / "angefangen.json", GEHEIM / "angefangen.json"
+    marke = f"{commit}/{n}"
+    erg = messe(messen, cfg, mal, merke=teil[0], stand=marke)
     if erg and all(e.get("technisch") for e in erg):
         raise Abbruch("Alle Fragen technisch gescheitert, Runde ungültig. " + erg[0]["grund"])
     gemessen = erg
     reihe = {f["id"]: n for n, f in enumerate(fragen)}
     erg = sorted(erg + behalten, key=lambda e: reihe[e["id"]])
-    berg = messe(neue + bekannt, cfg)
+    berg = messe(neue + bekannt, cfg, merke=teil[0], stand=marke)
     bd, bbesser, bschlechter = vergleiche(
         berg, {f["id"]: stand[schluessel[f["id"]]] for f in bekannt}, bekannt, cfg)
     besser, schlechter = [], []
@@ -543,7 +577,7 @@ def cmd_runde(a):
         u = "ABWAEGEN"
     hq = bhq = None
     if gross:
-        he, bhe = messe(lies_jsonl(HOLDOUT), cfg), messe(lies_jsonl(BREITE_GEHEIM), cfg)
+        he, bhe = (messe(lies_jsonl(p), cfg, merke=teil[1], stand=marke) for p in (HOLDOUT, BREITE_GEHEIM))
         hq, bhq = quote(he), quote(bhe) if bhe else None
         schreib(GEHEIM / f"runde-{n:03d}.json", json.dumps(he + bhe, ensure_ascii=False, indent=1))
     satz = {"runde": n, "zeit": datetime.now().isoformat(timespec="minutes"), "commit": commit, "fragen": fp,
@@ -556,6 +590,8 @@ def cmd_runde(a):
             "sorten": sorten(erg + berg, fragen + breite)}
     schreib(ERGEBNISSE / f"runde-{n:03d}.json", json.dumps({**satz, "breite_stand": stand, "ergebnisse": erg, "ergebnisse_breite": berg}, ensure_ascii=False, indent=1))
     schreib_jsonl(VERLAUF, verlauf + [satz])
+    for p in teil:
+        p.unlink(missing_ok=True)
     stopp = stopps(verlauf + [satz], cfg)
     bericht(satz, stopp, erg)
 
@@ -610,6 +646,8 @@ def bericht(s, stopp, erg):
     v = HIER / "vergleich.json"
     if v.exists():
         z.append(f"- Altes System zum Vergleich: {lies_json(v)['quote']} %")
+    if s["urteil"] == "AUSGANGSWERT" and s["quote"] >= 95:
+        z.append("- Hinweis: Der erste Wert ist schon sehr hoch. Vielleicht sind die Fragen zu leicht. Aussagekräftiger sind spätere Korrekturen, Vergleiche, Zählungen und Dinge, die nicht in den Daten stehen.")
     if s["technische_fehler"]:
         z.append(f"- Technische Fehler: {s['technische_fehler']}")
     if s["lecks"]:

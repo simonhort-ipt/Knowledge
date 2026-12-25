@@ -2,8 +2,8 @@
 import json
 from pathlib import Path
 
-R = Path(json.loads(Path("team.json").read_text(encoding="utf-8"))["rohdaten"]["jira"]).parent
-d = {q: json.loads((R / q / "daten.json").read_text(encoding="utf-8")) for q in ("jira", "wiki", "chat", "git", "treffen")}
+team = json.loads(Path("team.json").read_text(encoding="utf-8"))
+d = {q: json.loads((Path(p) / "daten.json").read_text(encoding="utf-8")) if q in team["freigabe"] else [] for q, p in team["rohdaten"].items()}
 for t in d["jira"]:
     print("jira:" + t["key"])
     for k in t["kommentare"]:

@@ -13,6 +13,7 @@ class Meldungen(unittest.TestCase):
         self.assertIn("nicht angemeldet", g(json.dumps({"is_error": True, "result": "Not logged in · Please run /login", "usage": {"x": "y" * 900}})))
         self.assertIn("Kontingent", g("", "You've hit your usage limit"))
         self.assertEqual(g(json.dumps({"result": "Anderer Fehler"})), "Anderer Fehler")
+        self.assertIn("Proxy", g(json.dumps({"is_error": True, "result": "API Error: Unable to connect (ECONNREFUSED)"})))
         self.assertEqual(g("", "kaputt"), "kaputt")
 
 

@@ -21,3 +21,6 @@ Das Messskript ist `../<Projektname>-pruefstand/pruefstand.py`. Es bewertet nach
 - Neue Fragen erzeugt und prüft nur der Nutzer über den Task "Neue Fragen erzeugen". `paket` und `neue-fragen` führst du nicht aus.
 - Bricht das Skript ab, melde den genauen Grund. Erfinde kein Ergebnis und umgehe keine Prüfung.
 - Melde dem Architekten nur: Runde, Urteil, Quote, Auffälligkeiten. Nenne nie Fragen oder Antworten.
+
+## Wenn der Nutzer "weiter" eingibt
+Lies `wissen/STATUS.md`. Wartet der Architekt dort auf dich, erledige genau diesen Auftrag und sag am Ende: "Fertig. Bitte im Terminal architekt weiter eingeben." Sonst sag, auf wen gewartet wird.

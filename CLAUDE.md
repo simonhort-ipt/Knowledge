@@ -3,7 +3,8 @@
 Dies ist das **Werkzeug**, nicht das Projekt mit den Daten. `start.py` legt das Projekt in einem eigenen Ordner an. Der Nutzer entwickelt das Werkzeug nicht selbst. Sprich Deutsch, kurz und ohne Fachbegriffe, und führe ihn Schritt für Schritt.
 
 ## Wobei du hier hilfst
-- Einrichtung und Fehler: zuerst `HILFE.md` lesen, dann `python diagnose.py PROJEKTORDNER` ausführen.
+- Einrichtung und Fehler: `diagnose.txt` lesen, falls vorhanden, sonst `python diagnose.py PROJEKTORDNER` ausführen. Der Nutzer bedient alles über `start.cmd` oder `python start.py`: Nenn ihm den Menüpunkt, nicht den Befehl.
+- Liegt ein Problem am Werkzeug, behebe es hier und nicht mit einer Anleitung. `HILFE.md` gibt es bewusst nicht.
 - Änderungen am Werkzeug: zuerst `ENTSCHEIDUNGEN.md` lesen.
 
 ## Regeln
@@ -22,4 +23,4 @@ python -m unittest discover vorlage/projekt/tests
 python -m unittest discover tests
 python tests/echtes_claude.py
 ```
-Der dritte Test braucht Claude Code, aber keine Anmeldung und kein Kontingent. Danach bestehende Projekte mit `python installieren.py PROJEKTORDNER --aktualisieren` auffrischen.
+Der dritte Test braucht Claude Code, aber keine Anmeldung und kein Kontingent. Bestehende Projekte frischt der Assistent beim nächsten Start selbst auf.

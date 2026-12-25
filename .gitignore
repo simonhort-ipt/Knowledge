@@ -7,3 +7,4 @@ __pycache__/
 .netz/
 *.jsonl
 .claude/settings.local.json
+diagnose.txt

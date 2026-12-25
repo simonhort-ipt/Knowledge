@@ -131,6 +131,49 @@ class Werkstatt(unittest.TestCase):
         self.assertIn("gelöste Fragen nicht neu gemessen", t)
         self.assertIn("Quote eigene Fragen: 100.0 %", t)
 
+    def test_kontingent_leer_und_dort_weitermachen(self):
+        fragen = [json.loads(z) for z in (self.pruefordner / "fragen.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.setze(parallel=1)
+        r = lauf(sys.executable, self.pruefordner / "pruefstand.py", "runde", cwd=self.p, ATTRAPPE_LEER=fragen[3]["frage"])
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("Das Kontingent ist aufgebraucht", r.stderr)
+        self.assertIn(f"6 von {2 * len(fragen)} Antworten sind gespeichert", r.stderr)
+        self.assertFalse((self.pruefordner / "verlauf.jsonl").exists())
+        # Weiter geht es ohne die schon beantworteten Fragen: Würden sie neu gestellt, käme wieder das Kontingent
+        r = lauf(sys.executable, self.pruefordner / "pruefstand.py", "runde", cwd=self.p, ATTRAPPE_LEER=fragen[0]["frage"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse((self.pruefordner / "angefangen.json").exists())
+        self.assertFalse((self.basis / "Meine Werkstatt-geheim/angefangen.json").exists())
+
+    def test_aktualisieren_behaelt_verbesserungen(self):
+        """Neue Fassung und Änderungen des Bauers werden zusammengeführt. Regeln gelten immer neu."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            neu = Path(t) / "Werkzeug"
+            shutil.copytree(WURZEL, neu, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+            def aendere(p, alt, wert):
+                s = p.read_text(encoding="utf-8")
+                self.assertEqual(s.count(alt), 1, alt)
+                p.write_text(s.replace(alt, wert), encoding="utf-8")
+            v = neu / "vorlage/projekt"
+            aendere(self.p / "netz/netz.py", "SEITE = 6000", "SEITE = 7000")                      # Bauer
+            aendere(v / "netz/netz.py", "DAVOR_ZAHL, DAVOR_MINUTEN = 3, 30", "DAVOR_ZAHL, DAVOR_MINUTEN = 4, 30")
+            (self.p / "netz/confluence.py").write_text("# Bauer\n", encoding="utf-8")
+            (v / "netz/confluence.py").write_text("# Neu\n", encoding="utf-8")
+            (v / ".claude/agents/bauer.md").write_text("neu", encoding="utf-8")
+            r = lauf(sys.executable, neu / "installieren.py", self.p, "--aktualisieren", cwd=t)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            s = (self.p / "netz/netz.py").read_text(encoding="utf-8")
+            self.assertIn("SEITE = 7000", s)
+            self.assertIn("DAVOR_MINUTEN = 4, 30", s)
+            self.assertEqual((self.p / ".claude/agents/bauer.md").read_text(encoding="utf-8"), "neu")
+            self.assertIn("Offen: netz/confluence.py", r.stdout)
+            self.assertEqual((self.p / "netz/confluence.py").read_text(encoding="utf-8"), "# Neu\n")
+            self.assertEqual((self.p / "netz/confluence.py.alt").read_text(encoding="utf-8"), "# Bauer\n")
+            # Ein zweites Mal ändert nichts
+            r = lauf(sys.executable, neu / "installieren.py", self.p, "--aktualisieren", cwd=t)
+            self.assertNotIn("Offen", r.stdout)
+            self.assertIn("SEITE = 7000", (self.p / "netz/netz.py").read_text(encoding="utf-8"))
+
     def test_ohne_geladenen_waechter_wird_nicht_gemessen(self):
         self.assertIn("OK:", self.stand("pruefen"))
         (self.p / "ohne_waechter").write_text("", encoding="utf-8")
@@ -237,8 +280,8 @@ class Assistent(unittest.TestCase):
             ziel, attrappe = b / "Netz", json.dumps([sys.executable, ATTRAPPE])
             u = {"WERKSTATT_CLAUDE": attrappe}
             start = [sys.executable, WURZEL / "start.py", ziel]
-            # Demo nein | falscher Pfad | Sammelordner, 5 Quellen aufnehmen und benennen | fertig | Freigaben: chat zuerst Unsinn | altes Repo
-            ein = ["n", str(b / "gibtsnicht"), str(b / "daten"), "j"] + ["", ""] * 5 + ["", "vielleicht", "j", "j", "j", "j", "j", ""]
+            # Demo nein | falscher Pfad | Sammelordner | fertig | Freigabe: erst Unsinn, dann alle
+            ein = ["n", str(b / "gibtsnicht"), str(b / "daten"), "", "vielleicht", "alle"]
             # Fragen: erst in den Rohdaten (abgelehnt), dann richtig | Claude starten: nein = Pause
             ein += [str(b / "daten/chat/daten.json"), str(b / "gold/meine_fragen.json"), "n"]
             r = lauf(*start, cwd=b, eingabe="\n".join(ein) + "\n", **u)
@@ -313,6 +356,42 @@ class Assistent(unittest.TestCase):
             r = lauf(sys.executable, b / "Netz-pruefstand/pruefstand.py", "runde", cwd=b / "Netz")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(lauf("git", "status", "--porcelain", cwd=b / "Netz").stdout, "")
+
+    def test_menue(self):
+        """Ohne jede Angabe: erst Demo, beim nächsten Start das Menü."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            b = Path(t).resolve()
+            u = {"WERKSTATT_CLAUDE": json.dumps([sys.executable, ATTRAPPE]), "WERKSTATT_HEIM": str(b)}
+            def start(*ein, befehl=(sys.executable, WURZEL / "start.py")):
+                r = lauf(*befehl, cwd=b, eingabe="\n".join(ein) + "\n", **u)
+                self.assertNotIn("Traceback", r.stdout + r.stderr)
+                return r.stdout + r.stderr
+            sys.path.insert(0, str(WURZEL))
+            import installieren
+            p = b / "Wissensnetz-Demo"
+            aus = start("1")                                # Attrappe ist in der Demo nicht eingetragen: hält bei der Probefrage
+            self.assertIn("Womit möchtest du anfangen?", aus)
+            self.assertTrue((p / "netz/netz.py").exists(), aus)
+            self.assertFalse(installieren.veraltet(p))
+            # Eigenes Projekt fertig einrichten, danach erscheint das Menü
+            sys.path.insert(0, str(WURZEL / "vorlage/demo"))
+            import welt
+            welt.schreibe(b / "daten")
+            (b / "meine_fragen.json").write_text(json.dumps(list(welt.fragen())), encoding="utf-8")
+            aus = start("2", str(b / "daten"), "", "alle", str(b / "meine_fragen.json"), "j", "j", "j")
+            self.assertIn("Alles bereit", aus)
+            cfg = lambda: json.loads((b / "Wissensnetz/team.json").read_text(encoding="utf-8"))
+            self.assertIn("Gespeichert", start("4", "1"))
+            self.assertEqual(cfg()["hoechstens_fragen_pro_runde"], 10)
+            aus = start("3", "alle außer chat")
+            self.assertIn("Alles bereit", aus)
+            self.assertNotIn("chat", cfg()["freigabe"])
+            self.assertIn("Alles bereit", start("2", "j"))
+            self.assertEqual((b / "Wissensnetz/wissen/NUTZER.md").read_text(encoding="utf-8").count("\n"), 2)
+            self.assertIn("Netz bauen: gelingt", start("6", ""))
+            self.assertIn("diesen Ordner wählen" if not shutil.which("code") else "Was möchtest du tun?", start("1"))
+            if os.name == "nt":                            # so startet es per Doppelklick
+                self.assertIn("Was möchtest du tun?", start("4", "2", befehl=("cmd", "/c", WURZEL / "start.cmd")))
 
     def test_warnt_vor_cloud_ordner(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:

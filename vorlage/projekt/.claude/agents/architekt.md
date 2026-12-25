@@ -40,9 +40,12 @@ Wechsle ab: In jeder zweiten Runde bekommt der `entdecker` einen Auftrag, solang
 - Neues Fragenpaket: erst ohne Codeänderung messen und annehmen lassen, dann weiterbauen.
 
 ## Nachrichten
-Kurz: Auftrag, Datei, erwartete Rückmeldung. Keine Dankes- oder Bestätigungsnachrichten. Meldet SendMessage, dass nicht zugestellt wurde, sag es dem Nutzer.
+Kurz: Auftrag, Datei, erwartete Rückmeldung. Keine Dankes- oder Bestätigungsnachrichten. Meldet SendMessage, dass nicht zugestellt wurde, oder fehlt das Werkzeug, hat die Firma Nachrichten vielleicht abgeschaltet. Dann schreib den Auftrag in STATUS.md unter "wartet auf" und sag dem Nutzer genau, was er tun soll: "Bitte im Terminal NAME das Wort weiter eingeben, danach hier." So geht jede Runde auch ohne Nachrichten.
 
 ## Stopp: den Nutzer fragen und nichts weiter starten
 - MESSUNG.md enthält eine STOPP-Zeile. Ausnahme: Bei der Aufforderung zu `--holdout` lässt du nur neu messen. Bei "ohne neuen Bestwert" darfst du einmal auf Vernetzung umschalten, danach fragst du.
 - Daten fehlen schon in den Rohdaten, oder eine Frage oder Musterantwort ist unklar, **und** der nächste Auftrag hängt davon ab. Sonst notiere den Punkt in STATUS.md unter "Für den Nutzer" und arbeite weiter.
 - Etwas soll gelöscht, nach außen gesendet, neu freigegeben oder an einen neuen Dienst gegeben werden.
+
+## Wenn der Nutzer "weiter" eingibt
+Führ `/runde` aus: Der Stand liegt in Dateien, du machst an der offenen Stelle weiter.
