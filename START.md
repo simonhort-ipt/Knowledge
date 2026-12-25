@@ -2,6 +2,16 @@
 
 Ein neues, eigenes Projekt. Dein altes Repo und die Rohdaten werden nur gelesen, nie verändert.
 
+## Vorbereiten auf dem Arbeitsrechner
+
+1. **Laden:** Auf https://github.com/simonhort-ipt/Knowledge auf **Code**, dann **Download ZIP**. Entpacken, unter Windows am besten nach `C:\werkstatt`, nicht in OneDrive. Ein GitHub-Konto brauchst du nicht.
+2. **Installieren,** falls es fehlt: Python ab 3.10 (Haken bei „Add to PATH“), Git, VS Code und [Claude Code als Kommandozeile](https://code.claude.com/docs/en/setup).
+3. **Anmelden:** im Terminal `claude` starten und mit dem Konto deines Arbeitgebers anmelden, danach `/exit`.
+4. **Freigabe klären:** Welche Quellen darf Claude lesen? Chats, Mails, Termine, Transkripte und Notizen nur mit Zustimmung von IT und Datenschutz.
+5. Terminal in diesem Ordner öffnen und loslegen.
+
+Hakt etwas, hilft [HILFE.md](HILFE.md). Oder du startest hier `claude` und schilderst das Problem.
+
 ## Loslegen
 
 ```

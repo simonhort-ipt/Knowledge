@@ -322,6 +322,7 @@ class Einrichtung:
         print("Wer darf was lesen? Gerade ausprobiert:")
         self.zugriff()
         self.shell_sperren()
+        shutil.rmtree(self.ziel / ".netz/waechter", ignore_errors=True)     # Spuren dieser Probe, gezählt wird nur echtes Claude Code
         self.lauf("git", "add", "-A")
         r = self.lauf("git", "commit", "-qm", "Einrichtung abgeschlossen")
         if r.returncode and self.lauf("git", "status", "--porcelain").stdout.strip():
@@ -352,6 +353,12 @@ def voraussetzungen():
         fehlt.append("Python ab 3.10")
     if not shutil.which("git"):
         fehlt.append("Git: https://git-scm.com")
+    try:                                        # die Agenten rufen "python" auf, der Platzhalter von Windows zählt nicht
+        da = subprocess.run([shutil.which("python") or "python", "-c", "print(6*7)"], capture_output=True, encoding="utf-8", errors="replace").stdout.strip() == "42"
+    except OSError:
+        da = False
+    if not da:
+        fehlt.append("Der Befehl python: Die Agenten benutzen ihn. Siehe HILFE.md, erste Zeile")
     c = claude()
     if not c:
         fehlt.append("Claude Code als Kommandozeile: https://code.claude.com/docs/en/setup (das VS-Code-Plugin allein reicht nicht)")
@@ -389,6 +396,9 @@ def main():
         ziel = Path(a.projekt or (str(HIER.parent / "Wissensnetz") if a.daten else None) or
                     frage("Wo soll das neue Projekt liegen?", str(HIER.parent / "Wissensnetz")).strip("\"'")).expanduser().resolve()
         e = Einrichtung(ziel, a.daten, a.fragen, a.altes_repo)
+        if re.search(r"onedrive|dropbox|google drive|icloud", str(ziel), re.I) and not ja(
+                "Dieser Ordner wird vermutlich in eine Cloud hochgeladen, samt Netz und Fragen. Trotzdem hier anlegen?", False):
+            raise Stopp("Bitte einen Ordner ohne Cloud-Abgleich wählen, unter Windows etwa: python start.py C:\\netz")
         if (ziel / "netz/netz.py").exists():
             print("Projekt gefunden, ich mache dort weiter.")
         else:

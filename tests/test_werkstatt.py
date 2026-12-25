@@ -281,6 +281,24 @@ class Assistent(unittest.TestCase):
             self.assertIn("Alles bereit", r.stdout)
             self.assertIn("ich habe sie zurückgesetzt", r.stdout)
             self.assertIn("Umgehung über Shell und eigenen Code: geprüft, gesperrt", r.stdout)
+            # Die Diagnose darf nichts verraten: keine Pfade, Quellen, Fragen oder Inhalte
+            d = lauf(sys.executable, WURZEL / "diagnose.py", b / "Netz", cwd=b)
+            self.assertEqual(d.returncode, 0, d.stderr)
+            self.assertIn("Netz bauen: gelingt", d.stdout)
+            self.assertIn("schon aktiv bei: antworter", d.stdout)
+            adapter = b / "Netz/netz/adapter/jira.py"
+            adapter.write_text("def lies(ordner):\n    raise ValueError('GEHEIMER INHALT')\n    yield\n", encoding="utf-8")
+            d2 = lauf(sys.executable, WURZEL / "diagnose.py", b / "Netz", cwd=b)
+            self.assertIn("scheitert", d2.stdout, d2.stderr)
+            for verboten in ("GEHEIMER", "jira", "chat", str(b), b.name, *(f["frage"] for f in welt.fragen())):
+                self.assertNotIn(verboten, d.stdout + d2.stdout + d2.stderr)
+
+    def test_warnt_vor_cloud_ordner(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+            r = lauf(sys.executable, WURZEL / "start.py", Path(t) / "OneDrive/Netz", cwd=t, eingabe="n\n",
+                     WERKSTATT_CLAUDE=json.dumps([sys.executable, ATTRAPPE]))
+            self.assertIn("ohne Cloud-Abgleich", r.stdout + r.stderr)
+            self.assertFalse((Path(t) / "OneDrive").exists())
 
 
 if __name__ == "__main__":
