@@ -46,7 +46,8 @@ class Werkstatt(unittest.TestCase):
         self.assertIn("Zitatfehler: 0", t)
         self.stand("annehmen", "0")
         cfg = json.loads((self.p / "team.json").read_text(encoding="utf-8"))
-        self.setze(freigabe=[q for q in cfg["freigabe"] if q != "jira"])
+        # Mehrere Quellen weg: Die Aufteilung ist zufällig, bei nur einer könnten alle betroffenen Fragen geheim sein
+        self.setze(freigabe=[q for q in cfg["freigabe"] if q == "wiki"])
         self.assertIn("ZURUECK", self.stand("runde"))
         r = lauf("git", "revert", "--no-edit", "HEAD", cwd=self.p)
         self.assertEqual(r.returncode, 0, r.stderr)
