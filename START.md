@@ -24,7 +24,7 @@ Am besten hat jede Quelle einen eigenen Unterordner. Die Fragen dürfen nicht im
 | 2 Projekt | Ordner wählen | Neues, eigenes Projekt wird angelegt |
 | 3 Daten | Pfade zu den Datenordnern nennen, je Quelle freigeben | Nicht freigegebene Quellen werden für alle gesperrt |
 | 4 Fragen | Pfad zu den Fragen nennen | Kopie kommt in einen geschützten Ordner, das Original wird für die Agenten gesperrt |
-| 5 Anschließen | Rückfragen von Claude beantworten, Fragen durchsehen, `/exit` | Daten werden eingelesen und nachgezählt, ein Viertel der Fragen wird zufällig geheim |
+| 5 Anschließen | Rückfragen von Claude beantworten, `/exit`. Danach in einer zweiten Session Fragen durchsehen, `/exit` | Die erste Session schließt die Daten an und kann die Fragen nicht lesen. Die zweite bereitet die Fragen auf und kann am Netz nichts ändern. Danach wird ein Viertel zufällig geheim |
 | 6 Prüfen | nichts | Jede Sperre wird ausprobiert, eine Probefrage läuft |
 
 Dann in VS Code **Strg+Umschalt+B** (Mac: Cmd+Umschalt+B). Die fünf Agenten öffnen sich und die erste Runde beginnt. Dauerbetrieb startest du beim Architekten mit `/loop /runde`, am besten nach zwei begleiteten Runden.

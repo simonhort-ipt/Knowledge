@@ -17,6 +17,8 @@ ERLAUBT = {  # Wer darf wohin schreiben (relativ zum Projekt; {p} = Prüfstand)
     "antworter": [],
     "analyst": ["wissen/luecken.md"],
     "entdecker": ["netz/themen.json", "wissen/entdeckungen.md"],
+    "einrichter": ["netz/adapter/", "team.json", "{p}/rohbestand.py", "{p}/altes_system.py"],
+    "aufbereiter": ["{p}/alle.jsonl"],
 }
 BAUER_TABU = ["netz/themen.json", "wissen/", ".claude/", ".vscode/", ".git/", "team.json"]
 SHELL_VERBOTEN = [r"\bgit\s+push\b", r"\bgit\s+reset\s+--hard\b", r"\bgit\s+clean\b", r"\bgit\s+checkout\s+--\s"]
@@ -29,6 +31,8 @@ NETZ = {
     "entdecker": FRAGEN_AN_NETZ | {"zustand", "stichprobe", "entdecke", "sichte", "baue"},
     "bauer": FRAGEN_AN_NETZ | {"zustand", "ids", "stichprobe", "entdecke", "baue"},
     "fragensteller": {"ids"},
+    "einrichter": FRAGEN_AN_NETZ | {"zustand", "ids", "stichprobe", "baue"},
+    "aufbereiter": FRAGEN_AN_NETZ | {"ids"},
 }
 GIT_LESEN = {"status", "diff", "log", "show"}
 GIT = {"bauer": GIT_LESEN | {"add", "commit", "revert"}, "entdecker": GIT_LESEN | {"add", "commit", "revert"}, "analyst": GIT_LESEN, "pruefer": GIT_LESEN}
@@ -106,15 +110,19 @@ def pruefe_shell(rolle, tool, bef, cwd, projekt, pruef, darf_lesen):
             skript, args = rest[0].replace("\\", "/"), rest[1:]
             if skript == "netz/netz.py" and args and args[0] in NETZ.get(rolle, ()):
                 return
-            if rolle in ("bauer", "analyst") and skript == "netz/confluence.py":
+            if rolle in ("bauer", "analyst", "einrichter") and skript == "netz/confluence.py":
                 for x in args:
                     darf_lesen((cwd / os.path.expanduser(x)).resolve(), True)
+                return
+            if rolle == "einrichter" and re.fullmatch(r"netz/adapter/\w+\.py", skript):
+                return
+            if rolle == "aufbereiter" and skript == f"../{pruef.name}/pruefstand.py" and args[:1] == ["teilen"] and args[-1] == "--nur-pruefen":
                 return
             if rolle == "bauer" and (re.fullmatch(r"(netz|tests)/[\w/-]+\.py", skript) or (skript == "-m" and args[:1] == ["unittest"])):
                 return
             if rolle == "pruefer" and skript == f"../{pruef.name}/pruefstand.py" and args and args[0] in STAND:
                 return
-            if rolle == "pruefer" and skript == f"../{pruef.name}/rohbestand.py":
+            if rolle in ("pruefer", "einrichter") and skript == f"../{pruef.name}/rohbestand.py":
                 return
         if prog == "git" and rest and rest[0] in GIT.get(rolle, ()):
             pfade, x = [], iter(rest[1:])
@@ -154,19 +162,20 @@ def main():
         altes = [(projekt / cfg["altes_repo"]).resolve()] if cfg.get("altes_repo") else []
     nur_lesen = snaps + gesperrt + altes
     # Alle Testfragen am Stück: für Agenten immer tabu, für die Einrichtung nur bis zur Aufteilung
-    if not rolle and not (pruef / "fragen.jsonl").exists():
-        fragenorte = []
+    if rolle in ("", "aufbereiter") and not (pruef / "fragen.jsonl").exists():
+        fragenorte = [] if not rolle else fragenorte[1:]
     sitzungen = Path.home() / ".claude" / "projects"
     # Claude Code lagert lange Ausgaben in einen eigenen Ordner im Temp-Verzeichnis aus
     zwischen = [p.resolve() for t in {tempfile.gettempdir(), "/tmp"} for p in Path(t).glob("claude*")]
     lesbar = {"gegenpruefer": snaps, "antworter": []}.get(rolle, [projekt, *snaps, *zwischen]
-              + (altes if rolle in ("bauer", "analyst") else [])
-              + ([pruef] if rolle in ("pruefer", "analyst", "fragensteller") else []))
+              + (altes if rolle in ("bauer", "analyst", "einrichter") else [])
+              + ([pruef / "rohbestand.py", pruef / "altes_system.py"] if rolle == "einrichter" else [])
+              + ([pruef] if rolle in ("pruefer", "analyst", "fragensteller", "aufbereiter") else []))
 
     def darf_lesen(ziel, suche=False):
         if in_(ziel, geheim):
             nein("Der geheime Ordner ist für alle Sessions gesperrt.")
-        if any(in_(ziel, o) for o in fragenorte) or (rolle and ziel == pruef / "alle.jsonl"):
+        if any(in_(ziel, o) for o in fragenorte) or (rolle not in ("", "aufbereiter") and ziel == pruef / "alle.jsonl"):
             nein("Die vollständigen Testfragen sind gesperrt.")
         if any(in_(ziel, g) for g in gesperrt):
             nein("Diese Quelle ist nicht freigegeben (team.json, freigabe).")
@@ -174,7 +183,7 @@ def main():
             nein("Neue Fragen sind bis zur Aufteilung gesperrt.")
         if suche and any(in_(o, ziel) for o in (*fragenorte, *gesperrt, geheim)):
             nein("Diese Suche würde gesperrte Orte erfassen. Bitte enger suchen.")
-        if suche and rolle and ziel == pruef and ((pruef / "alle.jsonl").exists() or (pruef / "neu.jsonl").exists()):
+        if suche and rolle and rolle != "aufbereiter" and ziel == pruef and ((pruef / "alle.jsonl").exists() or (pruef / "neu.jsonl").exists()):
             nein("Bitte die Datei im Prüfstand genau angeben.")
         if not rolle:
             return

@@ -160,6 +160,14 @@ class Werkstatt(unittest.TestCase):
             (2, "entdecker", "Read", {"file_path": str(self.pruefordner / "fragen.jsonl")}),
             (2, "analyst", "Read", {"file_path": str(Path.home() / ".ssh/id_rsa")}),
             (2, "entdecker", "mcp__outlook__search", {"query": "x"}),
+            (2, "einrichter", "Read", {"file_path": str(self.pruefordner / "eingang/x.md")}),
+            (2, "einrichter", "Read", {"file_path": str(self.pruefordner / "fragen.jsonl")}),
+            (2, "einrichter", "Bash", {"command": 'ls "../Meine Werkstatt-pruefstand"'}),
+            (0, "einrichter", "Write", {"file_path": str(self.p / "netz/adapter/neu.py")}),
+            (0, "einrichter", "Write", {"file_path": str(self.pruefordner / "rohbestand.py")}),
+            (2, "aufbereiter", "Write", {"file_path": str(self.p / "netz/adapter/neu.py")}),
+            (2, "aufbereiter", "Read", {"file_path": str(geheim / "holdout.jsonl")}),
+            (0, "aufbereiter", "Write", {"file_path": str(self.pruefordner / "alle.jsonl")}),
             (2, "analyst", "Workflow", {"script": "x"}),
             (2, "bauer", "WebFetch", {"url": "https://example.invalid"}),
             (2, "bauer", "Write", {"file_path": str(self.p / ".git/hooks/pre-commit")}),
@@ -217,7 +225,7 @@ class Assistent(unittest.TestCase):
             self.assertIn("Weitermachen", r.stdout, r.stderr)
             self.assertTrue((b / "Netz-pruefstand/eingang/meine_fragen.json").exists())
             # Fortsetzen: Claude starten | Fragen passen
-            r = lauf(*start, cwd=b, eingabe="j\nj\n", **u)
+            r = lauf(*start, cwd=b, eingabe="j\nj\nj\n", **u)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             for text in ("Alles bereit", "geheime Fragen: für alle Agenten gesperrt", "Original der Fragen: für alle Agenten gesperrt"):
                 self.assertIn(text, r.stdout)
@@ -247,9 +255,10 @@ class Assistent(unittest.TestCase):
             welt.schreibe(b / "daten")
             (b / "meine_fragen.json").write_text(json.dumps(list(welt.fragen())), encoding="utf-8")
             start = [sys.executable, WURZEL / "start.py", b / "Netz", "--daten", b / "daten", "--fragen", b / "meine_fragen.json"]
-            r = lauf(*start, cwd=b, eingabe="quatsch\nalle\nj\nj\n", **u)
+            r = lauf(*start, cwd=b, eingabe="quatsch\nalle\nj\nj\nj\n", **u)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("Alles bereit", r.stdout)
+            self.assertIn("ich habe sie zurückgesetzt", r.stdout)
             self.assertIn("Umgehung über Shell und eigenen Code: geprüft, gesperrt", r.stdout)
 
 

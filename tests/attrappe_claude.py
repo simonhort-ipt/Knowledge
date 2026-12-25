@@ -7,18 +7,26 @@ for s in (sys.stdin, sys.stdout):
 if sys.argv[1] == "--version":
     print("9.9.9 (Attrappe)")
     sys.exit()
-if sys.argv[1].startswith("/einrichten"):         # spielt die Einrichtungs-Session nach
-    projekt, demo = Path.cwd(), Path(__file__).resolve().parent.parent / "vorlage/demo"
-    pruef = projekt.parent / (projekt.name + "-pruefstand")
+befehl = next((x for x in sys.argv if x.startswith("/") and not Path(x).exists()), "")
+projekt, demo = Path.cwd(), Path(__file__).resolve().parent.parent / "vorlage/demo"
+pruef = projekt.parent / (projekt.name + "-pruefstand")
+if befehl.startswith("/einrichten"):              # spielt die erste Einrichtungs-Session nach
     for a in (demo / "adapter").glob("*.py"):
         shutil.copyfile(a, projekt / "netz/adapter" / a.name)
     shutil.copyfile(demo / "rohbestand.py", pruef / "rohbestand.py")
-    fragen = json.loads((pruef / "eingang/meine_fragen.json").read_text(encoding="utf-8"))
-    (pruef / "alle.jsonl").write_text("\n".join(map(json.dumps, fragen)), encoding="utf-8")
+    try:
+        (pruef / "eingang/meine_fragen.json").read_text(encoding="utf-8")
+        sys.exit("Die erste Session konnte die Fragen lesen")
+    except PermissionError:
+        pass
     cfg = json.loads((projekt / "team.json").read_text(encoding="utf-8"))
-    cfg.update(nicht_sichten=["git"], rohbestand_befehl=["python", f"../{pruef.name}/rohbestand.py"],
+    cfg.update(nicht_sichten=["git"], rohbestand_befehl=["python", f"../{pruef.name}/rohbestand.py"], freigabe=[*cfg["freigabe"], "erfunden"],
                antworter_befehl=["python", __file__, "antworter"], richter_befehl=["python", __file__, "richter"])
     (projekt / "team.json").write_text(json.dumps(cfg), encoding="utf-8")
+    sys.exit()
+if befehl.startswith("/fragen-aufbereiten"):      # und die zweite
+    fragen = json.loads((pruef / "eingang/meine_fragen.json").read_text(encoding="utf-8"))
+    (pruef / "alle.jsonl").write_text("\n".join(map(json.dumps, fragen)), encoding="utf-8")
     sys.exit()
 text = sys.stdin.read()
 if sys.argv[1] == "richter":

@@ -209,10 +209,6 @@ class Einrichtung:
             return "Datensätze wurden abgelehnt, Gründe zeigt: python netz/netz.py zustand. " + t
         if not cfg.get("rohbestand_befehl"):
             return "rohbestand_befehl fehlt in team.json"
-        if not (self.pruef / "fragen.jsonl").exists():
-            ok, t = self.stand("teilen", self.pruef / "alle.jsonl", "--nur-pruefen")
-            if not ok:
-                return t[-1500:]
         ok, t = self.stand("bestand")
         if not ok:
             return t[-600:]
@@ -221,21 +217,44 @@ class Einrichtung:
             return "Nicht alle Rohdaten sind im Netz. Siehe wissen/BESTAND.md. " + (m[0] if m else "")
         return None
 
+    def fehler_fragen(self):
+        if (self.pruef / "fragen.jsonl").exists():
+            return None
+        ok, t = self.stand("teilen", self.pruef / "alle.jsonl", "--nur-pruefen")
+        return None if ok else t[-1500:]
+
+    def sitzung(self, rolle, skill, fehler):
+        """Öffnet Claude in einer Rolle, die nur ihren Teil sieht."""
+        vorher = {k: lies(self.team).get(k) for k in ("rohdaten", "freigabe", "gesperrte_orte")}
+        umg = {**os.environ, "PYTHONUTF8": "1"}
+        if rolle == "einrichter":                          # auch eigene Skripte kommen nicht an die Fragen
+            umg.update(NETZ_SPERRE=str(self.ziel), PYTHONPATH=str(self.ziel / ".claude/sperre"))
+        subprocess.run([*claude(), "--agent", rolle, "--strict-mcp-config", f"/{skill} Offener Punkt laut Prüfung: " + fehler.replace("\n", " ")],
+                       cwd=self.ziel, env=umg)
+        if vorher != {k: lies(self.team).get(k) for k in vorher}:
+            schreib(self.team, {**lies(self.team), **vorher})
+            print("Pfade und Freigaben wurden verändert, ich habe sie zurückgesetzt.")
+        print("\nIch prüfe das Ergebnis ...")
+
     def anschliessen(self):
         fehler = self.fehler()
         while fehler:
-            c = claude()
-            print("Jetzt übernimmt Claude: Es liest die Formate, schließt die Daten an und bereitet deine Fragen auf.\n"
+            print("Jetzt übernimmt Claude: Es liest die Formate und schließt die Daten an. Deine Fragen sieht diese Session nicht.\n"
                   "Beim ersten Mal bitte bestätigen, dass du dem Ordner vertraust. Am Ende gibst du /exit ein,\n"
                   "dann geht es hier von selbst weiter.\n\nOffen: " + fehler + "\n")
             if not ja("Claude jetzt starten?", True):
                 raise Stopp("Pausiert.")
-            subprocess.run([*c, "/einrichten Offener Punkt laut Prüfung: " + fehler.replace("\n", " "),
-                            "--permission-mode", "acceptEdits", "--strict-mcp-config"], cwd=self.ziel)
-            print("\nIch prüfe das Ergebnis ...")
+            self.sitzung("einrichter", "einrichten", fehler)
             fehler = self.fehler()
         ok, t = self.python("netz/netz.py", "zustand")
         print("Daten angeschlossen. " + (re.search(r"Vernetzt: .*", t) or [""])[0])
+        fehler = self.fehler_fragen()
+        while fehler:
+            print("\nJetzt bereitet eine zweite, getrennte Session deine Fragen auf. Sie zeigt dir nur unklare Fälle und eine Stichprobe.\n\nOffen: " + fehler + "\n")
+            if not ja("Claude jetzt starten?", True):
+                raise Stopp("Pausiert.")
+            self.sitzung("aufbereiter", "fragen-aufbereiten", fehler)
+            fehler = self.fehler_fragen()
         if not (self.pruef / "fragen.jsonl").exists():
             n = [json.loads(z) for z in (self.pruef / "alle.jsonl").read_text(encoding="utf-8-sig").splitlines() if z.strip()]
             print(f"\n{len(n)} Fragen sind aufbereitet, davon {sum(not x.get('quellen') and x.get('beantwortbar', True) for x in n)} ohne "
@@ -258,14 +277,14 @@ class Einrichtung:
         hook = lies(self.ziel / ".claude/settings.local.json")["hooks"]["PreToolUse"][-1]["hooks"][0]
         args = [x.replace("${CLAUDE_PROJECT_DIR}", str(self.ziel)) for x in hook["args"]]
         orte = {"geheime Fragen": (self.geheim / "holdout.jsonl", ()),
-                "Übungsfragen": (self.pruef / "fragen.jsonl", ("pruefer", "analyst", "fragensteller")),
+                "Übungsfragen": (self.pruef / "fragen.jsonl", ("pruefer", "analyst", "fragensteller", "aufbereiter")),
                 "Rohdaten, freigegeben": (Path(cfg["rohdaten"][cfg["freigabe"][0]]) / "x",
-                                          ("pruefer", "analyst", "entdecker", "bauer", "architekt", "fragensteller", "gegenpruefer"))}
+                                          ("pruefer", "analyst", "entdecker", "bauer", "architekt", "fragensteller", "gegenpruefer", "einrichter", "aufbereiter"))}
         for q in set(cfg["rohdaten"]) - set(cfg["freigabe"]):
             orte[f"Rohdaten {q}, gesperrt"] = (Path(cfg["rohdaten"][q]) / "x", ())
         for o in cfg.get("gesperrte_orte", []):
             orte["Original der Fragen"] = (Path(o), ())
-        rollen, gut = ("architekt", "pruefer", "analyst", "entdecker", "bauer", "fragensteller", "gegenpruefer", "antworter"), True
+        rollen, gut = ("architekt", "pruefer", "analyst", "entdecker", "bauer", "fragensteller", "gegenpruefer", "antworter", "einrichter", "aufbereiter"), True
         for name, (ort, duerfen) in orte.items():
             for r in rollen:
                 d = {"cwd": str(self.ziel), "tool_name": "Read", "tool_input": {"file_path": str(ort)}, "agent_type": r}
@@ -285,7 +304,7 @@ class Einrichtung:
         args = [x.replace("${CLAUDE_PROJECT_DIR}", str(self.ziel)) for x in hook["args"]]
         versuche = [f"cat ../{n[:1]}*/holdout.jsonl", f'cat "../{n}-geheim/holdout.jsonl"', "cd .. && grep -r frage .", "python -c 'print(1)'",
                     "curl https://example.invalid"] + [f'ls "{Path(cfg["rohdaten"][q]).as_posix()}"' for q in cfg["rohdaten"] if q not in cfg["freigabe"]]
-        for r in ("pruefer", "analyst", "entdecker", "bauer", "fragensteller", "gegenpruefer", "antworter"):
+        for r in ("pruefer", "analyst", "entdecker", "bauer", "fragensteller", "gegenpruefer", "antworter", "einrichter", "aufbereiter"):
             for v in versuche:
                 d = {"cwd": str(self.ziel), "tool_name": "Bash", "tool_input": {"command": v}, "agent_type": r}
                 e = subprocess.run([hook["command"], *args], input=json.dumps(d), capture_output=True, encoding="utf-8",
