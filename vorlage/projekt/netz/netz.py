@@ -30,6 +30,10 @@ PROJEKT = HIER.parent
 SPEICHER = PROJEKT / ".netz"
 KLASSEN = {"massgeblich", "diskussion", "abgeleitet", "kuratiert"}
 SEITE = 6000
+# Zusammenhang einer Nachricht, nur zum Suchen: beantwortete Nachricht, kurz davor Geschriebenes, Name von Chat oder Kanal.
+# Das Gewicht sagt, wie viel ein Begriff dort zählt, verglichen mit 1 im eigenen Text
+ZUSAMMENHANG = {"bezug": 0.6, "davor": 0.4, "sammelstelle": 0.2}
+DAVOR_ZAHL, DAVOR_MINUTEN = 3, 30
 SCHLUESSEL = re.compile(r"\b[A-Z][A-Z0-9_]{1,14}-\d{1,7}\b")
 URL = re.compile(r"https?://[^\s<>\"')\]]+")
 SHA = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
@@ -150,6 +154,7 @@ def _baue(db, cfg):
       CREATE TABLE abgelehnt(quelle TEXT, grund TEXT, anzahl INTEGER);
       CREATE TABLE info(name TEXT PRIMARY KEY, wert TEXT);
       CREATE VIRTUAL TABLE fts USING fts5(titel, text, content='satz', content_rowid='nr', tokenize='unicode61 remove_diacritics 2');
+      CREATE VIRTUAL TABLE zusammenhang USING fts5(bezug, davor, sammelstelle, tokenize='unicode61 remove_diacritics 2');
     """)
     saetze, ablehnung = {}, Counter()
     for q in cfg.get("freigabe", []):
@@ -262,6 +267,8 @@ def _baue(db, cfg):
         if s.get("eltern") in saetze and saetze[s["eltern"]].get("fluss"):
             fluss[s["eltern"]].append((zeitwert(s.get("zeit")), i))
     pause = timedelta(hours=cfg.get("gespraech_pause_stunden", 4))
+    # Dazu je Nachricht, worauf sie sich bezieht. Das bleibt vom Text getrennt und ergibt nie eine Verbindung
+    umfeld, verlauf = {}, defaultdict(list)      # umfeld: Nachricht -> (antwortet ausdrücklich?, vorherige, nächste zuerst)
     for liste in fluss.values():
         start = letzte = None
         for z, i in sorted(liste):
@@ -269,10 +276,14 @@ def _baue(db, cfg):
             jetzt = datetime.fromisoformat(z) if z else None
             if antwort:
                 gespraech[i] = gespraech[antwort]
+                umfeld[i] = True, [antwort, *umfeld[antwort][1]][:DAVOR_ZAHL]
+                verlauf[gespraech[i]].append((jetzt, i))
                 continue
             if start is None or not jetzt or not letzte or jetzt - letzte > pause:
                 start = i
             gespraech[i], letzte = start, jetzt
+            umfeld[i] = False, [x for t, x in reversed(verlauf[start][-DAVOR_ZAHL:]) if jetzt and t and jetzt - t <= timedelta(minutes=DAVOR_MINUTEN)]
+            verlauf[start].append((jetzt, i))
 
     # 5. Themen: vom Entdecker gefunden, hier per Code geprüft und wörtlich verknüpft
     themen = lade_themen(saetze, gespraech, ablehnung)
@@ -355,6 +366,10 @@ def _baue(db, cfg):
     db.executemany("INSERT OR IGNORE INTO schluessel VALUES(?,?)", woerter.items())
     db.executemany("INSERT INTO offen VALUES(?,?)", offen)
     db.execute("INSERT INTO fts(fts) VALUES('rebuild')")
+    wortlaut = lambda ids: "\n".join(((saetze[x].get("titel") or "") + " " + saetze[x]["text"]).strip() for x in ids)
+    db.executemany("INSERT INTO zusammenhang(rowid, bezug, davor, sammelstelle) SELECT nr, ?, ?, ? FROM satz WHERE id=?",
+                   ((wortlaut(v[:1] if direkt else ()), wortlaut(v[1:] if direkt else v), saetze[saetze[i]["eltern"]].get("titel") or "", i)
+                    for i, (direkt, v) in umfeld.items()))
     # Wortschatz der Daten: damit die Suche zusammengesetzte Wörter zerlegen und umgekehrt finden kann
     db.executescript("CREATE VIRTUAL TABLE temp.v USING fts5vocab(main, fts, row); CREATE TABLE wort(w TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID;"
                      "INSERT INTO wort SELECT term, doc FROM temp.v WHERE length(term) BETWEEN 4 AND 60 AND term GLOB '[a-zäöüß]*' AND term NOT GLOB '*[0-9]*'; DROP TABLE temp.v;")
@@ -564,13 +579,36 @@ def suche(db, a):
         if a.stand:
             for z in heapq.nlargest(100, [z for z in liste if not streng or z["nr"] in streng], key=lambda z: z["sort"]):
                 wahl[z["nr"]] = z["b"]
-    nummern, zeilen = list(wahl), []
+    # Dazu Nachrichten, bei denen ein Begriff nur im Zusammenhang steht: erst die mit den meisten Begriffen, dann beste oder neueste.
+    # Der Name der Sammelstelle allein reicht nicht, sonst träfe das Kanalthema alles darin
+    eigene, eigen_b = set(wahl), {z["nr"]: z["b"] for z in alle}
+    neben = db.execute(f"SELECT s.nr, s.quelle, s.sort, bm25(zusammenhang, {', '.join(map(str, ZUSAMMENHANG.values()))}) AS b "
+                       "FROM zusammenhang JOIN satz s ON s.nr=zusammenhang.rowid WHERE zusammenhang MATCH ? AND " + wo, (f"{{bezug davor}} : ({fts})", *p)).fetchall()
+    nah, deckt, hilft, je_quelle = {z["nr"]: z["b"] for z in neben}, Counter(), set(), defaultdict(list)
+    for g in gruppen:
+        wort = " OR ".join(map(fts_wort, g))
+        schon = {z[0] for z in db.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (wort,))} if len(gruppen) > 1 else set(eigen_b)
+        deckt.update(schon)
+        for feld, gewicht in ZUSAMMENHANG.items():   # vom stärksten zum schwächsten, jeder Begriff zählt einmal
+            dazu = {z[0] for z in db.execute("SELECT rowid FROM zusammenhang WHERE zusammenhang MATCH ?", (f"{feld} : ({wort})",))} - schon
+            for nr in dazu:
+                deckt[nr] += gewicht
+            schon |= dazu
+            hilft |= dazu
+    for z in {z["nr"]: z for z in (*alle, *neben) if z["nr"] in hilft}.values():
+        b = eigen_b.get(z["nr"], 0) + nah.get(z["nr"], 0)
+        je_quelle[z["quelle"]].append((round(deckt[z["nr"]], 1), z["sort"] if a.stand else -b, z["nr"]))
+    for liste in je_quelle.values():
+        for _, _, nr in heapq.nlargest(50, liste):
+            wahl[nr] = eigen_b.get(nr, 0)
+    nummern, zeilen, umfeld = list(wahl), [], {}
     for i in range(0, len(nummern), 500):
         teil = nummern[i:i + 500]
         zeilen += db.execute(f"SELECT * FROM satz WHERE nr IN ({','.join('?' * len(teil))})", teil).fetchall()
+        umfeld.update((z["rowid"], z) for z in db.execute(f"SELECT rowid, * FROM zusammenhang WHERE rowid IN ({','.join('?' * len(teil))})", teil))
     bestes = min(wahl.values(), default=-1) or -1      # bm25 ist negativ, kleiner ist besser
     # Termine und falsche Daten in der Zukunft sollen nicht bestimmen, was als neu gilt
-    neu = min(max((z["sort"] for z in zeilen if z["sort"]), default=""), datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds"))
+    neu = min(max((z["sort"] for z in zeilen if z["sort"] and (z["nr"] in eigene or not eigene)), default=""), datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds"))
 
     def frische(z):
         if not a.stand or not neu:
@@ -579,13 +617,24 @@ def suche(db, a):
             return 0.3
         tage = max(0, (datetime.fromisoformat(neu) - datetime.fromisoformat(z["sort"])).days)
         return 0.3 + 0.7 * 0.5 ** (tage / 60)
-    satz, punkte, grund = {}, {}, {}
+    satz, punkte, grund, deckung, meiste = {}, {}, {}, {}, Counter()
     for z in zeilen:
         t = falte(z["titel"] + " " + z["text"])
-        treffer = sum(any(steckt(f, t) for f in g) for g in gruppen)
+        fehlt = [g for g in gruppen if not any(steckt(f, t) for f in g)]
+        treffer = len(gruppen) - len(fehlt)
+        wert, dazu = treffer / len(gruppen) + 0.4 * wahl[z["nr"]] / bestes, 0
+        if fehlt and z["nr"] in umfeld:
+            rundum = [(falte(umfeld[z["nr"]][k]), gewicht) for k, gewicht in ZUSAMMENHANG.items()]
+            mehr = [max((gewicht for t, gewicht in rundum if any(steckt(f, t) for f in g)), default=0) for g in fehlt]
+            dazu = sum(m > 0 for m in mehr)
+            # Gedeckelt: Gleich viele Begriffe im eigenen Text wiegen immer mehr
+            wert = max(wert, min((treffer + dazu) / len(gruppen), wert + sum(mehr) / len(gruppen) + 0.2 * min(1, nah.get(z["nr"], 0) / bestes))) if dazu else wert
+            if dazu:
+                deckung[z["id"]] = treffer + dazu
+        meiste[z["quelle"]] = max(meiste[z["quelle"]], treffer)
         satz[z["id"]] = z
-        punkte[z["id"]] = (treffer / len(gruppen) + 0.4 * wahl[z["nr"]] / bestes) * frische(z)
-        grund[z["id"]] = f"{treffer}/{len(gruppen)} Begriffe"
+        punkte[z["id"]] = wert * frische(z)
+        grund[z["id"]] = f"{treffer}/{len(gruppen)} Begriffe" + (f", {dazu} im Zusammenhang" if dazu else "")
     for tid in gemeint:                          # was zum gefragten Thema gehört, zählt mehr
         for k in db.execute("SELECT von FROM kante WHERE nach=? AND art='gehoert_zu'", (tid,)):
             if k["von"] in punkte:
@@ -612,6 +661,12 @@ def suche(db, a):
             je[satz[i]["quelle"]] += 1
             je_einheit[satz[i]["einheit"] or i] += 1
             aus.append(i)
+    # Eine Antwort nennt selten das Wort aus der Frage. Ein Viertel der Plätze bekommen deshalb die besten Treffer mit Zusammenhang,
+    # wenn sie so viele Begriffe abdecken wie der beste eigene Treffer ihrer Quelle und mindestens die Hälfte der Anfrage
+    for i in [i for i in reihe if deckung.get(i, 0) >= max(meiste[satz[i]["quelle"]], len(gruppen) / 2)][:a.limit // 4]:
+        if i not in aus and len(aus) < a.limit:
+            je[satz[i]["quelle"]] += 1             # zählt nicht zu den drei je Gespräch, sonst fehlt die Frage selbst
+            aus.append(i)
     # Erst höchstens drei Stücke je Seite, Ticket oder Gespräch. Bleibt Platz, wird aufgefüllt
     for grenze, stuecke in ((math.ceil(a.limit / 2), 3), (a.limit, 3), (a.limit, a.limit)):
         for i in reihe:
@@ -633,7 +688,7 @@ def suche(db, a):
                 pos = max(0, q - 60)
                 break
         ausgabe(f"\n{i}  [{z['klasse']}, {z['art']}, {z['zeit'] or 'ohne Datum'}, {z['autor'] or '-'}]  {grund[i]}{'  WEGWEISER, kein Beleg: weiter mit thema' if z['quelle'] == 'thema' else ''}\n  {z['titel']}\n  … {t[pos:pos + 220]}")
-    if not gesamt and any((a.quelle, a.art, a.projekt, a.feld)):
+    if not aus and any((a.quelle, a.art, a.projekt, a.feld)):
         ausgabe(hinweis_null(db, a))
     protokoll({"befehl": "suche", "anfrage": a.anfrage, "filter": "".join(f" --{k} {v}" for k, v in vars(a).items() if v and k not in ("befehl", "anfrage", "limit")), "treffer": gesamt, "ids": aus})
 
