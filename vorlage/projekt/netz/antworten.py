@@ -24,24 +24,26 @@ def rufe(befehl, text, env, cfg, cwd):
                        cwd=str(cwd), env=env, timeout=cfg.get("modell_timeout_sekunden", 600))
     if r.returncode:
         sys.exit("Modellaufruf gescheitert: " + (r.stderr or r.stdout).strip()[-400:])
-    roh, kosten = r.stdout, 0.0
+    roh, kosten, tokens = r.stdout, 0.0, 0
     try:                                         # Hülle von --output-format json
         h = json.loads(roh)
         if isinstance(h, dict) and "result" in h:
             if h.get("is_error"):
                 sys.exit("Modellaufruf gescheitert: " + str(h["result"])[-400:])
             roh, kosten = str(h["result"]), float(h.get("total_cost_usd") or 0)
+            tokens = sum(int(v) for k, v in (h.get("usage") or {}).items() if k.endswith("_tokens") and isinstance(v, int))
     except ValueError:
         pass
     try:
         d = json.loads(roh[roh.index("{"): roh.rindex("}") + 1])
-        return (d if isinstance(d, dict) else None), kosten
+        return (d if isinstance(d, dict) else None), kosten, tokens
     except ValueError:
-        return None, kosten
+        return None, kosten, tokens
 
 
 def beantworte(frage):
     cfg, start, kosten = netz.config(), time.time(), 0.0
+    tokens = 0
     still = os.environ.get("WISSEN_KEIN_PROTOKOLL") == "1"
     with tempfile.TemporaryDirectory(prefix="netz-") as tmp:
         if still:                                # Messung: Protokoll nur für die Belegprüfung, danach gelöscht
@@ -59,18 +61,18 @@ def beantworte(frage):
             if runden > 1:
                 text += "\n\nDein voriger Entwurf hielt der Prüfung nicht stand:\n" + json.dumps(antwort, ensure_ascii=False) \
                         + "\nBeanstandet:\n- " + "\n- ".join(fehler) + "\nÖffne die Stellen und korrigiere die Antwort."
-            antwort, k = rufe(cfg.get("antworter_befehl") or STANDARD, text, env, cfg, netz.PROJEKT)
-            kosten += k
+            antwort, k, n = rufe(cfg.get("antworter_befehl") or STANDARD, text, env, cfg, netz.PROJEKT)
+            kosten, tokens = kosten + k, tokens + n
             if not antwort or not isinstance(antwort.get("gefunden"), bool) or not isinstance(antwort.get("antwort"), str):
                 antwort, fehler = None, ["Antwort war kein gültiges JSON im verlangten Format"]
                 continue
             fehler = netz.pruefe_antwort(antwort, log)
             belege = antwort.get("belege") or []
             if not fehler and belege and cfg.get("folgerung_pruefen"):
-                u, k = rufe(cfg.get("folgerung_befehl") or cfg["richter_befehl"],
+                u, k, n = rufe(cfg.get("folgerung_befehl") or cfg["richter_befehl"],
                             FOLGERUNG + json.dumps([{x: b.get(x) for x in ("aussage", "zitat")} for b in belege], ensure_ascii=False),
                             env, cfg, tempfile.gettempdir())
-                kosten += k
+                kosten, tokens = kosten + k, tokens + n
                 folgt = (u or {}).get("folgt")
                 if not isinstance(folgt, list) or len(folgt) != len(belege):
                     fehler = ["Folgerung konnte nicht geprüft werden"]
@@ -88,7 +90,8 @@ def beantworte(frage):
     quellen = [b["id"] for b in antwort.get("belege") or [] if b.get("id") and b["id"] not in schlecht]
     return {"antwort": antwort["antwort"], "gefunden": antwort["gefunden"], "quellen": list(dict.fromkeys(quellen)),
             "belege": antwort.get("belege") or [], "zitatfehler": fehler, "gesehen": gesehen, "geoeffnet": geoeffnet, "aufrufe": len(eintraege), "modellrunden": runden,
-            "sekunden": round(time.time() - start, 1), "kosten": round(kosten, 4)}
+            "sekunden": round(time.time() - start, 1), "kosten": round(kosten, 4), "tokens": tokens,
+            "suchen": [e["anfrage"] + e.get("filter", "") for e in eintraege if e["befehl"] == "suche"]}
 
 
 def main():

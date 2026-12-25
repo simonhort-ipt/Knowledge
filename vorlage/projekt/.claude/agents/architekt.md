@@ -27,12 +27,12 @@ Wechsle ab: In jeder zweiten Runde bekommt der `entdecker` einen Auftrag, solang
 ## Nächster Auftrag
 1. Fehlende Bestände zuerst: Was nicht im Netz ist, kann niemand finden.
 2. Danach die Ursache, die die meisten Fragen löst oder die meisten Datensätze verbindet.
-3. Genau ein Auftrag gleichzeitig: allgemeines Problem, Beleg aus den Rohdaten, Ziel, prüfbares Abnahmekriterium. Nie Testfragen, Musterantworten oder Frage-IDs nennen.
+3. Genau ein Auftrag gleichzeitig: allgemeines Problem, Beleg aus den Rohdaten, Ziel, Leitplanken (was unverändert bleiben muss) und prüfbare Abnahmekriterien mit Zahlen. Vergleichssuchen legt der Bauer fest, bevor er Code ändert. Nie Testfragen, Musterantworten oder Frage-IDs nennen.
 4. Neue Technik wie Vektorsuche nur, wenn mindestens zwei Fehler belegbar daran liegen.
 
 ## Urteile des Prüfstands
 - AUSGANGSWERT, BEHALTEN: `pruefer` soll die Runde annehmen.
-- NEUTRAL: annehmen, wenn Bestand, Vernetzung, Themen oder Gesichtetes gestiegen sind und der Analyst die Stichprobe neuer Verbindungen für richtig hält. Sonst zurücknehmen.
+- NEUTRAL: annehmen, wenn die Abnahmekriterien des Auftrags belegt erfüllt sind und nichts schlechter wurde, oder wenn Bestand, Vernetzung, Themen oder Gesichtetes gestiegen sind und der Analyst die Stichprobe neuer Verbindungen für richtig hält. Sonst zurücknehmen. Schwanken viele Fragen, sagt eine einzelne Runde wenig: Dann zählen die Abnahmekriterien mehr als ein oder zwei Fragen.
 - ABWAEGEN: `analyst` prüft die verschlechterten Fragen. Bei einem Leck zuerst das Leck entfernen lassen und neu messen.
 - ZURUECK: Wer die Änderung gemacht hat (`bauer` oder `entdecker`), nimmt alle Commits des Auftrags per `git revert` zurück und baut das Netz neu.
 - NEUE_BASIS_NOETIG: annehmen lassen, wenn der Nutzer die geänderten Fragen freigegeben hat.
@@ -44,5 +44,5 @@ Kurz: Auftrag, Datei, erwartete Rückmeldung. Keine Dankes- oder Bestätigungsna
 
 ## Stopp: den Nutzer fragen und nichts weiter starten
 - MESSUNG.md enthält eine STOPP-Zeile. Ausnahme: Bei der Aufforderung zu `--holdout` lässt du nur neu messen. Bei "ohne neuen Bestwert" darfst du einmal auf Vernetzung umschalten, danach fragst du.
-- Daten fehlen schon in den Rohdaten, oder eine Frage oder Musterantwort ist unklar.
+- Daten fehlen schon in den Rohdaten, oder eine Frage oder Musterantwort ist unklar, **und** der nächste Auftrag hängt davon ab. Sonst notiere den Punkt in STATUS.md unter "Für den Nutzer" und arbeite weiter.
 - Etwas soll gelöscht, nach außen gesendet, neu freigegeben oder an einen neuen Dienst gegeben werden.

@@ -69,7 +69,10 @@ Bei falschen Antworten zeigt `MESSUNG.md`, wo die entscheidende Quelle verloren 
 - `sichten_pro_auftrag`: Wie viele Stücke zu je rund 12.000 Zeichen er pro Auftrag liest. Mehr geht schneller, kostet mehr.
 - `freigabe`: Nur diese Quellen kommen ins Netz und dürfen von den Sessions gelesen werden.
 - `folgerung_pruefen`: Ein zweiter Claude-Aufruf prüft, ob die Aussage wirklich aus dem Zitat folgt. Kostet mehr, daher zuerst aus.
+- `hoechstens_fragen_pro_runde`: Sparmodus. Bei 0 werden jede Runde alle Fragen gemessen. Bei z. B. 15 nur offene und schwankende Fragen und eine Zufallsauswahl der gelösten, alle paar Runden (`holdout_alle`) trotzdem alle.
 - `wiederholungen`, `parallel`, `breite_pro_runde`, `paket_groesse`: Kosten und Gründlichkeit.
+
+**Was das verbraucht:** Im Probelauf kostete eine Antwort rund 40.000 Tokens, ein Auftrag für den Bauer, Analysten oder Entdecker je 200.000 bis 230.000. Eine volle Runde mit 30 Fragen, zweimal gestellt, liegt damit grob bei 3 Mio. Tokens, mit Sparmodus 15 bei etwa der Hälfte. Vorab schätzen: `python ../PROJEKT-pruefstand/pruefstand.py runde --nur-schaetzen`.
 
 ## Grenzen
 - Der Code prüft, ob ein Zitat echt ist und gelesen wurde. Ob die Aussage daraus folgt, prüft er nur mit eingeschaltetem `folgerung_pruefen`, und auch das ist ein Modellurteil.

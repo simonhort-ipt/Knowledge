@@ -3,7 +3,7 @@
 
   pruefen          Konfiguration und Fragen prüfen, eine Probefrage stellen
   teilen DATEI     Alle Fragen in Übungs- und geheime Fragen aufteilen (einmalig)
-  runde            Nächste Runde messen (--holdout: geheime Fragen mitmessen)
+  runde            Nächste Runde messen (--holdout: geheime Fragen mitmessen, --nur-schaetzen: nur den Verbrauch schätzen)
   annehmen N       Runde N wird neue Vergleichsbasis
   neue-fragen      Fragensteller starten, danach Paket prüfen und aufteilen
   paket            Vorhandene neu.jsonl prüfen und aufteilen
@@ -183,7 +183,7 @@ def bewerte(f, cfg, befehl="antwort_befehl"):
         e.update(grund=f"Technischer Fehler: {x}", technisch=True)
         return e
     e.update(antwort=a["antwort"], quellen=[str(q) for q in a["quellen"]], gefunden=a["gefunden"],
-             **{k: a[k] for k in ("zitatfehler", "aufrufe", "sekunden", "kosten", "modellrunden", "gesehen", "geoeffnet") if k in a})
+             **{k: a[k] for k in ("zitatfehler", "aufrufe", "sekunden", "kosten", "modellrunden", "gesehen", "geoeffnet", "tokens", "suchen") if k in a})
     if not f.get("beantwortbar", True):
         e["punkte"], e["falsch_sicher"] = (0 if a["gefunden"] else 2), a["gefunden"]
         e["grund"] = "Antwort erfunden" if a["gefunden"] else "Richtig als nicht vorhanden erkannt"
@@ -244,6 +244,8 @@ def messe(fragen, cfg, mal=1, befehl="antwort_befehl"):
         e["falsch_sicher"] = any(x.get("falsch_sicher") for x in alle[i:i + mal])
         if len({x["punkte"] for x in alle[i:i + mal]}) > 1:
             e["schwankt"] = [x["punkte"] for x in alle[i:i + mal]]
+            b = max(alle[i:i + mal], key=lambda x: x["punkte"])   # zum Vergleichen: Was hat der bessere Versuch anders gemacht?
+            e["besserer_versuch"] = {k: b.get(k) for k in ("punkte", "suchen", "gesehen", "geoeffnet", "quellen")}
         v = verlust(auftraege[i], e)
         if v:
             e["verlust"] = v
@@ -266,7 +268,7 @@ def kennzahlen(erg):
     m = lambda k: round(sum(e.get(k) or 0 for e in mit) / len(mit), 2) if mit else None
     return {"falsche_sicherheit": sum(bool(e.get("falsch_sicher")) for e in erg),
             "zitatfehler": sum(bool(e.get("zitatfehler")) for e in erg),
-            "sekunden": m("sekunden"), "aufrufe": m("aufrufe"), "kosten": m("kosten")}
+            "sekunden": m("sekunden"), "aufrufe": m("aufrufe"), "kosten": m("kosten"), "tokens": m("tokens")}
 
 
 def fingerabdruck(fragen):
@@ -461,6 +463,21 @@ OHNE_WAECHTER = ("Claude Code lädt den Wächter nicht, die Sperren wirken also 
                  "eigene Hooks nicht zu (disableAllHooks, allowManagedHooksOnly). Das kann nur die IT ändern.")
 
 
+def auswahl(fragen, basis, hoechstens):
+    """Sparmodus: Offenes und Schwankendes immer, vom Rest eine Zufallsauswahl. Alles andere behält sein letztes Ergebnis."""
+    alt = {e["id"]: e for e in basis["ergebnisse"]}
+    muss = [f for f in fragen if f["id"] not in alt or alt[f["id"]]["punkte"] < 2 or alt[f["id"]].get("schwankt")]
+    rest = [f for f in fragen if f not in muss]
+    dazu = random.SystemRandom().sample(rest, min(len(rest), max(3, hoechstens - len(muss))))
+    messen = [f for f in fragen if f in muss or f in dazu]
+    return messen, [{**alt[f["id"]], "uebernommen": True} for f in fragen if f not in messen]
+
+
+def schaetzung(n, verlauf):
+    alt = next((v["tokens"] for v in reversed(verlauf) if v.get("tokens")), None) or 40000    # erster Wert aus dem Probelauf
+    return f"{n} Antworten, geschätzt {n * alt / 1e6:.1f} Mio. Tokens (gelesene und geschriebene, auch aus dem Zwischenspeicher)"
+
+
 def cmd_runde(a):
     cfg, fragen = config(), lies_jsonl(FRAGEN)
     if os.environ.get("CLAUDECODE") and not waechter_wach("pruefer", time.time() - 120):
@@ -469,7 +486,7 @@ def cmd_runde(a):
     if not fragen:
         raise Abbruch("Keine Fragen vorhanden.")
     commit = sauberer_stand()
-    if cfg.get("index_befehl"):
+    if cfg.get("index_befehl") and not a.nur_schaetzen:
         print("Baue Index neu auf ...", flush=True)
         starte(cfg["index_befehl"], timeout=cfg.get("index_timeout_sekunden", 3600))
         if sauberer_stand() != commit:
@@ -478,7 +495,7 @@ def cmd_runde(a):
     n = verlauf[-1]["runde"] + 1 if verlauf else 0
     basis, fp = (lies_json(BASIS) if BASIS.exists() else None), fingerabdruck(fragen)
     gross = a.holdout or n % int(cfg.get("holdout_alle", 5)) == 0
-    if gross:
+    if gross and not a.nur_schaetzen:
         pruefe_protokoll(cfg)
 
     # Erzeugte Fragen: neue immer, bekannte als Zufallsauswahl, in großen Runden alle
@@ -490,9 +507,20 @@ def cmd_runde(a):
     if not gross:
         bekannt = random.SystemRandom().sample(bekannt, min(len(bekannt), int(cfg.get("breite_pro_runde", 30))))
 
-    erg = messe(fragen, cfg, int(cfg.get("wiederholungen", 2)))
-    if all(e.get("technisch") for e in erg):
+    mal, spar = int(cfg.get("wiederholungen", 2)), int(cfg.get("hoechstens_fragen_pro_runde") or 0)
+    messen, behalten = fragen, []
+    if spar and basis and basis["fragen"] == fp and not gross:
+        messen, behalten = auswahl(fragen, basis, spar)
+    geheime = len(lies_jsonl(HOLDOUT)) + len(lies_jsonl(BREITE_GEHEIM)) if gross else 0
+    print("Diese Runde: " + schaetzung(len(messen) * mal + len(neue) + len(bekannt) + geheime, verlauf), flush=True)
+    if a.nur_schaetzen:
+        return
+    erg = messe(messen, cfg, mal)
+    if erg and all(e.get("technisch") for e in erg):
         raise Abbruch("Alle Fragen technisch gescheitert, Runde ungültig. " + erg[0]["grund"])
+    gemessen = erg
+    reihe = {f["id"]: n for n, f in enumerate(fragen)}
+    erg = sorted(erg + behalten, key=lambda e: reihe[e["id"]])
     berg = messe(neue + bekannt, cfg)
     bd, bbesser, bschlechter = vergleiche(
         berg, {f["id"]: stand[schluessel[f["id"]]] for f in bekannt}, bekannt, cfg)
@@ -517,7 +545,7 @@ def cmd_runde(a):
             "quote": quote(erg), "holdout": hq, "urteil": u, "besser": besser, "schlechter": schlechter,
             "breite": round(50 * sum(stand.values()) / len(stand), 1) if stand else None, "holdout_breite": bhq,
             "breite_gemessen": len(berg), "breite_besser": bbesser, "breite_schlechter": bschlechter,
-            "technische_fehler": sum(bool(e.get("technisch")) for e in erg + berg), "lecks": leck, **kennzahlen(erg + berg),
+            "technische_fehler": sum(bool(e.get("technisch")) for e in erg + berg), "lecks": leck, **kennzahlen(gemessen + berg), "uebernommen": len(behalten),
             "schwankt": [e["id"] for e in erg if e.get("schwankt")], "netz": vernetzung(cfg),
             "verlust": dict(Counter(e["verlust"]["stufe"] for e in erg + berg if e.get("verlust"))),
             "sorten": sorten(erg + berg, fragen + breite)}
@@ -571,7 +599,9 @@ def bericht(s, stopp, erg):
         wie = {"suche": "nicht gefunden", "oeffnen": "gefunden, nicht geöffnet", "belegen": "geöffnet, nicht belegt", "antwort": "belegt, Antwort trotzdem falsch"}
         z.append("- Entscheidende Quelle verloren bei: " + ", ".join(f"{t} {s['verlust'][k]}" for k, t in wie.items() if k in s["verlust"]))
     if s["sekunden"] is not None:
-        z.append(f"- Je Frage im Schnitt: {s['aufrufe']} Werkzeugaufrufe, {s['sekunden']} s, {s['kosten']} USD laut Claude Code")
+        z.append(f"- Je Frage im Schnitt: {s['aufrufe']} Werkzeugaufrufe, {s['sekunden']} s, {s['kosten']} USD laut Claude Code, {round((s.get('tokens') or 0) / 1000)} Tsd. Tokens")
+    if s.get("uebernommen"):
+        z.append(f"- Sparmodus: {s['uebernommen']} gelöste Fragen nicht neu gemessen, ihr letztes Ergebnis zählt weiter")
     v = HIER / "vergleich.json"
     if v.exists():
         z.append(f"- Altes System zum Vergleich: {lies_json(v)['quote']} %")
@@ -758,7 +788,9 @@ def main():
     t = sub.add_parser("teilen")
     t.add_argument("datei")
     t.add_argument("--nur-pruefen", action="store_true")
-    sub.add_parser("runde").add_argument("--holdout", action="store_true")
+    r = sub.add_parser("runde")
+    r.add_argument("--holdout", action="store_true")
+    r.add_argument("--nur-schaetzen", action="store_true")
     sub.add_parser("annehmen").add_argument("nummer", type=int)
     a = p.parse_args()
     try:

@@ -635,7 +635,7 @@ def suche(db, a):
         ausgabe(f"\n{i}  [{z['klasse']}, {z['art']}, {z['zeit'] or 'ohne Datum'}, {z['autor'] or '-'}]  {grund[i]}{'  WEGWEISER, kein Beleg: weiter mit thema' if z['quelle'] == 'thema' else ''}\n  {z['titel']}\n  … {t[pos:pos + 220]}")
     if not gesamt and any((a.quelle, a.art, a.projekt, a.feld)):
         ausgabe(hinweis_null(db, a))
-    protokoll({"befehl": "suche", "anfrage": a.anfrage, "treffer": gesamt, "ids": aus})
+    protokoll({"befehl": "suche", "anfrage": a.anfrage, "filter": "".join(f" --{k} {v}" for k, v in vars(a).items() if v and k not in ("befehl", "anfrage", "limit")), "treffer": gesamt, "ids": aus})
 
 
 def hinweis_null(db, a):

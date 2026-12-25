@@ -120,6 +120,17 @@ class Werkstatt(unittest.TestCase):
         r = lauf(sys.executable, "netz/netz.py", "baue", cwd=self.p, **umg)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_sparmodus_misst_nur_einen_teil(self):
+        self.assertIn("Mio. Tokens", self.stand("runde", "--nur-schaetzen"))
+        self.assertFalse((self.pruefordner / "ergebnisse").exists())
+        self.stand("runde")
+        self.stand("annehmen", "0")
+        self.setze(hoechstens_fragen_pro_runde=4)
+        t = self.stand("runde")
+        self.assertIn("Diese Runde: 8 Antworten", t)
+        self.assertIn("gelöste Fragen nicht neu gemessen", t)
+        self.assertIn("Quote eigene Fragen: 100.0 %", t)
+
     def test_ohne_geladenen_waechter_wird_nicht_gemessen(self):
         self.assertIn("OK:", self.stand("pruefen"))
         (self.p / "ohne_waechter").write_text("", encoding="utf-8")
