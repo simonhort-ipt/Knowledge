@@ -131,6 +131,8 @@ class Html(HTMLParser):
         elif tag in ("td", "th") and self.tabellen:
             self.tabellen[-1]["zelle"], self.puffer = True, []
             self.tabellen[-1]["art"] = (tag, a)
+        elif tag == "sup":
+            self.puffer.append("\ue000")
         elif tag == "br":
             self.puffer.append("\n")
         elif tag == "a":
@@ -150,6 +152,8 @@ class Html(HTMLParser):
     def handle_endtag(self, tag):
         if tag in ("script", "style", "ac:placeholder", "ac:task-id"):
             self.stumm = max(0, self.stumm - 1)
+        elif tag == "sup":
+            self.puffer.append("\ue001")
         elif tag == "ac:structured-macro" and self.makros:
             self.stumm = max(0, self.stumm - (self.makros.pop() in self.WEG))
         elif tag in ("ac:parameter", "ac:task-status"):
@@ -422,7 +426,25 @@ def zerlege(text, seite="", art=None, pfad=(), stand=None):
                 for teil in teile_lang(t):
                     stueck("tabellenzeile", teil, wann, _koepfe=koepfe, **{k: v for k, v in felder.items() if k not in ("art_", "text_", "zeit_", "_koepfe")})
     raus()
+    fussnoten(stuecke)
     return stuecke, links
+
+
+def fussnoten(stuecke):
+    """Hängt den Text einer Fußnote an jede Stelle, die auf sie verweist. Sonst liest man "1. Oktober" und übersieht "1 Verschoben"."""
+    noten = {}
+    for s in stuecke:
+        for z in s["text"].split("\n"):
+            m = re.match(r"\s*(?:-\s+)?\ue000([^\ue001]{1,4})\ue001\s*(.{3,})", z)
+            if m:
+                noten.setdefault(m[1].strip(), re.sub("[\ue000\ue001]", "", m[2]))
+    ersatz = lambda t, mit: re.sub("\ue000([^\ue001]*)\ue001?", lambda m: (mit.format(m[1].strip()) if m[1].strip() in noten else m[1]), t).replace("\ue001", "")
+    for s in stuecke:
+        verweise = dict.fromkeys(x.strip() for x in re.findall("(?<=[^\\s\ue001])\\s?\ue000([^\ue001]{1,4})\ue001", s["text"]) if x.strip() in noten)
+        s["text"] = ersatz(s["text"], " [{}]")
+        s["text"] += "".join(f"\nFußnote [{x}]: {noten[x]}" for x in verweise if noten[x] not in s["text"])
+        s["pfad"] = [ersatz(p, "") for p in s["pfad"]]
+        s["felder"] = {ersatz(k, ""): ersatz(v, "") if isinstance(v, str) else v for k, v in s["felder"].items()}
 
 
 def verlorene_woerter(text, stuecke, art=None):

@@ -121,6 +121,17 @@ class Leser(unittest.TestCase):
 
 
 
+class Fussnoten(unittest.TestCase):
+    def test_fussnote_steht_an_der_stelle(self):
+        st, _ = zerlegen.zerlege("<h1>Plan</h1><table><tr><th>Was</th><th>Wann</th></tr><tr><td>Umschaltung</td><td>1. Oktober<sup>1</sup></td></tr>"
+                                 "<tr><td>Fläche</td><td>12 m<sup>2</sup></td></tr></table><h1>Ende</h1><p><sup>1</sup> Verschoben auf Januar.</p>", "S")
+        zeile = next(s for s in st if "Umschaltung" in s["text"])
+        self.assertIn("Fußnote [1]: Verschoben auf Januar.", zeile["text"])
+        self.assertEqual(zeile["felder"]["wann"], "1. Oktober")
+        self.assertIn("12 m2", next(s for s in st if "Fläche" in s["text"])["text"])
+        self.assertFalse(any(c in s["text"] for s in st for c in "\ue000\ue001"))
+
+
 class VersionenUndKommentare(unittest.TestCase):
     def test_neueste_version_und_eingebettete_kommentare(self):
         import tempfile
