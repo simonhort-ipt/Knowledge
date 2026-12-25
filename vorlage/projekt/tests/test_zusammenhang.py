@@ -1,5 +1,5 @@
 """Nachrichten werden über ihren Zusammenhang gefunden, zählen und belegen aber nur mit dem eigenen Text."""
-import contextlib, io, json, os, re, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, re, sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "netz"))
@@ -84,7 +84,7 @@ class Zusammenhang(unittest.TestCase):
 
     def test_name_des_kanals_hilft_nur_schwach(self):
         t = self.suche("Werkstatt Keller")
-        self.assertEqual(t[0], ("antwort", "1/2 Begriffe, 1 im Zusammenhang"))
+        self.assertIn(("antwort", "1/2 Begriffe, 1 im Zusammenhang"), t[:2])     # gleichauf mit eigenen Einzeltreffern, nicht davor
 
     def test_eigener_text_steht_vor_zusammenhang(self):
         for frage in ("Zentrifuge Deckel", "Zentrifuge", "Zentrifuge Deckel Budget"):
@@ -106,6 +106,30 @@ class Zusammenhang(unittest.TestCase):
     def test_keine_verbindung_aus_zeitlicher_naehe(self):
         k = {(z["von"], z["nach"], z["art"]) for z in self.db.execute("SELECT * FROM kante WHERE art NOT IN ('teil_von', 'verfasst', 'beteiligt')")}
         self.assertEqual(k, {("chat:bezug", "chat:frage", "antwort_auf")})
+
+
+class Rangfolge(unittest.TestCase):
+    def test_seltenes_wort_schlaegt_haeufige(self):
+        """Aus dem Vergleich mit fremden Daten: Zwei Allerweltswörter standen vor dem einen, auf das es ankam."""
+        with tempfile.TemporaryDirectory() as t:
+            alt, netz.PROJEKT, netz.SPEICHER = (netz.PROJEKT, netz.SPEICHER), Path(t), Path(t) / ".netz"
+            try:
+                (Path(t) / "daten").mkdir()
+                (Path(t) / "team.json").write_text(json.dumps({"rohdaten": {"wiki": str(Path(t) / "daten")}, "freigabe": ["wiki"]}), encoding="utf-8")
+                saetze = [{"id": f"wiki:{n}", "klasse": "massgeblich", "art": "seite", "ort": str(n), "titel": f"Seite {n}", "text": x} for n, x in enumerate(
+                    ["Ein Problem im Dienst."] * 5 + ["Das Zertifikat läuft im Mai ab."] + ["Noch ein Problem im Dienst."] * 5)]
+                echt, netz.lade_adapter = netz.lade_adapter, lambda q: type("A", (), {"lies": staticmethod(lambda o: iter(saetze))})
+                aus = io.StringIO()
+                with contextlib.redirect_stdout(aus):
+                    netz.baue()
+                    db = netz.oeffne_db()
+                    netz.suche(db, argparse.Namespace(befehl="suche", anfrage="Problem Dienst Zertifikat", stand=False, limit=6, **dict.fromkeys(
+                        ("quelle", "art", "projekt", "autor", "von", "bis", "text", "angelegt_von", "angelegt_bis", "feld"))))
+                    db.close()
+                self.assertEqual(re.findall(r"^wiki:(\d)  ", aus.getvalue(), re.M)[0], "5", aus.getvalue())
+            finally:
+                netz.lade_adapter = echt
+                netz.PROJEKT, netz.SPEICHER = alt
 
 
 if __name__ == "__main__":

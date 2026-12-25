@@ -63,9 +63,14 @@ def protokoll(eintrag):
             f.write(json.dumps(eintrag, ensure_ascii=False) + "\n")
 
 
+KOMBI = re.compile("[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]")
+
+
 def falte(s):
-    s = unicodedata.normalize("NFKD", str(s).casefold())
-    return "".join(c for c in s if not unicodedata.combining(c))
+    s = str(s).casefold()
+    if s.isascii():
+        return s
+    return KOMBI.sub("", unicodedata.normalize("NFKD", s))
 
 
 def zeitwert(z):
@@ -622,12 +627,18 @@ def suche(db, a):
     gesamt, je_quelle, wahl = len(alle), defaultdict(list), {}
     for z in alle:
         je_quelle[z["quelle"]].append(z)
+    # Zweite Rangfolge mit den genauen Wörtern: Gekürzte Wortstämme finden mehr, machen seltene Wörter aber beliebig
+    # Sie zählt nur, was wirklich gefragt wurde, nicht die Zerlegungen: "stack" soll nicht wegen "haystack" oben stehen
+    genau = " OR ".join(dict.fromkeys(f'"{w}"' for g in gruppen for w in re.findall(r"\w+", g[0])))
+    exakt = dict(db.execute("SELECT s.nr, bm25(fts, 3.0, 1.0) " + basis, (genau, *p)).fetchall()) if genau else {}
     streng = set()
     if a.stand and len(gruppen) > 1:
         und = " AND ".join("(" + " OR ".join(map(fts_wort, g)) + ")" for g in gruppen)
         streng = {z[0] for z in db.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (und,))}
     for liste in je_quelle.values():
         for z in heapq.nsmallest(150, liste, key=lambda z: z["b"]):
+            wahl[z["nr"]] = z["b"]
+        for z in heapq.nsmallest(150, (z for z in liste if z["nr"] in exakt), key=lambda z: exakt[z["nr"]]):
             wahl[z["nr"]] = z["b"]
         if a.stand:
             for z in heapq.nlargest(100, [z for z in liste if not streng or z["nr"] in streng], key=lambda z: z["sort"]):
@@ -638,16 +649,20 @@ def suche(db, a):
     neben = db.execute(f"SELECT s.nr, s.quelle, s.sort, bm25(zusammenhang, {', '.join(map(str, ZUSAMMENHANG.values()))}) AS b "
                        "FROM zusammenhang JOIN satz s ON s.nr=zusammenhang.rowid WHERE zusammenhang MATCH ? AND " + wo, (f"{{bezug davor}} : ({fts})", *p)).fetchall()
     nah, deckt, hilft, je_quelle = {z["nr"]: z["b"] for z in neben}, Counter(), set(), defaultdict(list)
+    haeufig = []
     for g in gruppen:
         wort = " OR ".join(map(fts_wort, g))
         schon = {z[0] for z in db.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (wort,))} if len(gruppen) > 1 else set(eigen_b)
-        deckt.update(schon)
+        haeufig.append(db.execute("SELECT count(*) FROM fts WHERE fts MATCH ?", (fts_wort(g[0]),)).fetchone()[0])
         for feld, gewicht in ZUSAMMENHANG.items():   # vom stärksten zum schwächsten, jeder Begriff zählt einmal
             dazu = {z[0] for z in db.execute("SELECT rowid FROM zusammenhang WHERE zusammenhang MATCH ?", (f"{feld} : ({wort})",))} - schon
             for nr in dazu:
                 deckt[nr] += gewicht
             schon |= dazu
             hilft |= dazu
+    # Seltene Wörter sagen mehr als häufige: "Zertifikat" wiegt mehr als "Problem"
+    menge = db.execute("SELECT count(*) FROM satz").fetchone()[0]
+    gewichte = [math.log(1 + menge / max(1, n)) for n in haeufig]
     for z in {z["nr"]: z for z in (*alle, *neben) if z["nr"] in hilft}.values():
         b = eigen_b.get(z["nr"], 0) + nah.get(z["nr"], 0)
         je_quelle[z["quelle"]].append((round(deckt[z["nr"]], 1), z["sort"] if a.stand else -b, z["nr"]))
@@ -659,6 +674,7 @@ def suche(db, a):
         teil = nummern[i:i + 500]
         zeilen += db.execute(f"SELECT * FROM satz WHERE nr IN ({','.join('?' * len(teil))})", teil).fetchall()
         umfeld.update((z["rowid"], z) for z in db.execute(f"SELECT rowid, * FROM zusammenhang WHERE rowid IN ({','.join('?' * len(teil))})", teil))
+    genauestes = min(exakt.values(), default=-1) or -1
     bestes = min(wahl.values(), default=-1) or -1      # bm25 ist negativ, kleiner ist besser
     # Termine und falsche Daten in der Zukunft sollen nicht bestimmen, was als neu gilt
     neu = min(max((z["sort"] for z in zeilen if z["sort"] and (z["nr"] in eigene or not eigene)), default=""), datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds"))
@@ -673,15 +689,19 @@ def suche(db, a):
     satz, punkte, grund, deckung, meiste = {}, {}, {}, {}, Counter()
     for z in zeilen:
         t = falte(z["titel"] + " " + z["text"])
-        fehlt = [g for g in gruppen if not any(steckt(f, t) for f in g)]
+        fehlt = [n for n, g in enumerate(gruppen) if not any(steckt(f, t) for f in g)]
         treffer = len(gruppen) - len(fehlt)
-        wert, dazu = treffer / len(gruppen) + 0.4 * wahl[z["nr"]] / bestes, 0
+        # Wörtlich genannte Begriffe zählen voll, nur über Zerlegung oder Synonym gefundene halb
+        eigen = sum(w * (1 if steckt(g[0], t) else 0.5) for n, (g, w) in enumerate(zip(gruppen, gewichte)) if n not in fehlt) / sum(gewichte)
+        wert, dazu = 0.45 * eigen + 0.9 * exakt.get(z["nr"], 0) / genauestes, 0
         if fehlt and z["nr"] in umfeld:
             rundum = [(falte(umfeld[z["nr"]][k]), gewicht) for k, gewicht in ZUSAMMENHANG.items()]
-            mehr = [max((gewicht for t, gewicht in rundum if any(steckt(f, t) for f in g)), default=0) for g in fehlt]
+            mehr = [max((gewicht for t, gewicht in rundum if any(steckt(f, t) for f in gruppen[n])), default=0) for n in fehlt]
             dazu = sum(m > 0 for m in mehr)
+            zusatz = sum(m * gewichte[n] for m, n in zip(mehr, fehlt)) / sum(gewichte)
+            voll = sum(gewichte[n] for m, n in zip(mehr, fehlt) if m) / sum(gewichte)
             # Gedeckelt: Gleich viele Begriffe im eigenen Text wiegen immer mehr
-            wert = max(wert, min((treffer + dazu) / len(gruppen), wert + sum(mehr) / len(gruppen) + 0.2 * min(1, nah.get(z["nr"], 0) / bestes))) if dazu else wert
+            wert = max(wert, min(1.35 * (eigen + voll), wert + 1.35 * zusatz + 0.2 * min(1, nah.get(z["nr"], 0) / bestes))) if dazu else wert
             if dazu:
                 deckung[z["id"]] = treffer + dazu
         meiste[z["quelle"]] = max(meiste[z["quelle"]], treffer)
