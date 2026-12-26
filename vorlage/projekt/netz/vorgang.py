@@ -225,10 +225,12 @@ def felder(db, a):
                     bsp[z["quelle"], z["art"], k][str(w)[:40]] += 1
     for (q, art), n in sorted(gesamt.items()):
         netz.ausgabe(f"\n{q}, {art}: {n}   (für sql: {re.sub(chr(92) + 'W+', '_', netz.falte(f'{q}_{art}'))})")
-        for (q2, a2, k), c in sorted(menge.items()):
-            if (q2, a2) == (q, art):
-                b = bsp[q, art, k]
-                netz.ausgabe(f"  {k}{f' [in sql: {spalte(k)}]' if spalte(k) != k else ''} ({c / n:.0%}): " + ", ".join(w for w, _ in b.most_common(4)) + (" ..." if len(b) > 4 else ""))
+        alle = sorted(((-c, k) for (q2, a2, k), c in menge.items() if (q2, a2) == (q, art)))
+        if len(alle) > 40:                       # Überschriften freier Seiten werden leicht zu Tausenden Feldern
+            netz.ausgabe(f"  {len(alle)} Felder, gezeigt die 40 häufigsten")
+        for c, k in alle[:40]:
+            c, b = -c, bsp[q, art, k]
+            netz.ausgabe(f"  {k}{f' [in sql: {spalte(k)}]' if spalte(k) != k else ''} ({c / n:.0%}): " + ", ".join(w for w, _ in b.most_common(4)) + (" ..." if len(b) > 4 else ""))
     netz.protokoll({"befehl": "felder"})
 
 
@@ -333,7 +335,8 @@ def tabellen(db):
     """Je Quelle und Art eine Tabelle mit allen Feldern als Spalten, etwa jenkins_build oder jira_ticket. Gibt {Name: Spalten} zurück."""
     felder_, aus = defaultdict(dict), {}
     for z in db.execute("SELECT DISTINCT s.quelle q, s.art a, j.key k FROM satz s, json_each(s.felder) j WHERE s.quelle NOT IN ('person','thema')"):
-        felder_[z["q"], z["a"]][z["k"]] = 1
+        if len(felder_[z["q"], z["a"]]) < 1500:             # mehr Spalten kann SQLite nicht
+            felder_[z["q"], z["a"]][z["k"]] = 1
     for z in db.execute("SELECT DISTINCT quelle q, art a FROM satz WHERE quelle NOT IN ('person','thema')"):
         felder_[z["q"], z["a"]]
     fest = ("id", "titel", "text", "erstellt", "zeit", "autor", "projekt", "eltern", "einheit")
