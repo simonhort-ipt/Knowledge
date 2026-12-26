@@ -12,6 +12,7 @@
   sichte [--quelle Q]           Nächstes noch ungelesenes Stück aus den Daten, für den Entdecker
   entdecke                      Begriffe, die sich häufen, aber noch zu keinem Thema gehören
   verbinde ID [--tiefe 1-3]     Verbindungen mit Begründung zeigen
+  register [WORT] [--art A]     Wer ist verantwortlich, was wurde entschieden (aus register.py)
   zustand                       Was ist verknüpft, was noch nicht?
   stichprobe [N]                Zufällige Verbindungen zum Nachprüfen
   ids [--ort] [--zufall N]      Alle IDs oder N zufällige, gleichmäßig je Quelle, optional mit Fundstelle
@@ -1160,6 +1161,10 @@ def main():
     s.add_argument("--tiefe", type=int, default=2, choices=(1, 2, 3))
     s.add_argument("--limit", type=int, default=40)
     sub.add_parser("felder").add_argument("--quelle")
+    s = sub.add_parser("register")
+    s.add_argument("wort", nargs="*")
+    s.add_argument("--art", choices=("verantwortung", "entscheidung"))
+    s.add_argument("--limit", type=int, default=80)
     sub.add_parser("merke")
     s = sub.add_parser("sql")
     s.add_argument("abfrage")
@@ -1187,6 +1192,10 @@ def main():
         if a.befehl == "frisch":
             return frisch()
         db = oeffne_db()
+        if a.befehl == "register":
+            import register
+            protokoll({"befehl": "register"})
+            return ausgabe(register.zeige(" ".join(a.wort), a.art, a.limit))
         if a.befehl == "kennung":
             return print(finde_id(db, a.id))
         if a.befehl == "ids":
