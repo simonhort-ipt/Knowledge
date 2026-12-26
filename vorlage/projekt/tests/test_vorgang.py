@@ -102,6 +102,20 @@ class Vorgang(unittest.TestCase):
         self.assertIn("FEHLER", self.ruf("rechne", "--quelle", "bau"))
         self.assertIn("wartezeit_min (100%)", self.ruf("felder", "--quelle", "bau"))
 
+    def test_sql_liest_frei_und_aendert_nichts(self):
+        t = self.ruf("sql", "SELECT agent, count(*) n, median(wartezeit_min) m, median(minuten(start, ende)) d FROM bau_build GROUP BY agent ORDER BY agent")
+        self.assertIn("cloud | 5 | 40 | 60", t)
+        self.assertIn("geraet | 5 | 50 | 120", t)
+        self.assertIn("code:pr7", self.ruf("sql", "SELECT v.b FROM jira_ticket t JOIN verbunden v ON v.a=t.id"))
+        for boese in ("DELETE FROM satz", "ATTACH 'x.db' AS x", "PRAGMA writable_schema=1", "SELECT load_extension('x')", "SELECT 1; DROP TABLE satz", "CREATE TABLE x(y)"):
+            self.assertIn("FEHLER", self.ruf("sql", boese), boese)
+        self.assertIn("bau_build", self.ruf("sql", "SELECT x FROM gibtsnicht"))
+
+    def test_abgleich_nimmt_den_neuesten_nachweis(self):
+        t = self.ruf("abgleich", "--quelle", "code", "--zeige", "titel", "--dazu", "build", "--dazu-feld", "agent")
+        self.assertIn("Zeitlimit der Kalibrierung | build geraet: 1", t)
+        self.assertIn("kein build: 2", self.ruf("abgleich", "--quelle", "jira", "--zeige", "projekt", "--dazu", "build", "--dazu-feld", "agent"))
+
     def test_rechnung_ist_ein_beleg(self):
         log = self.p / "log.jsonl"
         log.unlink(missing_ok=True)

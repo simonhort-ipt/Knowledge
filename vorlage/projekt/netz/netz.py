@@ -1088,6 +1088,9 @@ def pruefe_antwort(antwort, protokollpfad):
         s = db.execute("SELECT text, titel, felder FROM satz WHERE id=?", (i,)).fetchone()
         if not s:
             fehler.append(f"{i}: gibt es nicht")
+        elif len(z) >= 3 and any(z in eng(t[0][v:e]) for x in set(teile(db, i)) & set(gelesen) if x != i
+                                 for t in db.execute("SELECT text FROM satz WHERE id=?", (x,)) for v, e in gelesen[x]):
+            continue                            # Zitat steht in einem gelesenen Teil, genannt ist das Ganze
         elif i not in gelesen:
             fehler.append(f"{i}: wurde nicht geöffnet")
         elif len(z) < 3:
@@ -1119,13 +1122,18 @@ def main():
     sub = p.add_subparsers(dest="befehl", required=True)
     for n in ("baue", "frisch", "zustand", "themen"):
         sub.add_parser(n)
-    for n in ("suche", "zaehle", "rechne"):
+    for n in ("suche", "zaehle", "rechne", "abgleich"):
         s = sub.add_parser(n)
         if n == "suche":
             s.add_argument("anfrage")
             s.add_argument("--stand", action="store_true")
         else:
             s.add_argument("--gruppe")
+        if n == "abgleich":
+            s.add_argument("--zeige", required=True)
+            s.add_argument("--dazu", required=True)
+            s.add_argument("--dazu-feld", required=True)
+            s.add_argument("--dazu-filter", action="append")
         if n == "rechne":
             for f in ("wert", "von-feld", "bis-feld"):
                 s.add_argument("--" + f)
@@ -1153,6 +1161,10 @@ def main():
     s.add_argument("--limit", type=int, default=40)
     sub.add_parser("felder").add_argument("--quelle")
     sub.add_parser("merke")
+    s = sub.add_parser("sql")
+    s.add_argument("abfrage")
+    s.add_argument("--limit", type=int, default=60)
+    s.add_argument("--breite", type=int, default=300)
     s = sub.add_parser("verbinde")
     s.add_argument("id")
     s.add_argument("--tiefe", type=int, default=1, choices=(1, 2, 3))
@@ -1189,7 +1201,7 @@ def main():
             for z in zeilen:
                 print(z["id"] + ("\t" + z["ort"] if a.ort else ""))
             return
-        if a.befehl in ("verwandt", "vorgang", "felder", "rechne", "merke"):
+        if a.befehl in ("verwandt", "vorgang", "felder", "rechne", "abgleich", "sql", "merke"):
             import vorgang
             return getattr(vorgang, a.befehl)(db, a)
         globals()[a.befehl](db, a)
@@ -1204,4 +1216,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import netz                 # dasselbe Modul wie in vorgang.py, sonst käme deren Fehler hier nicht als Fehler an
+    netz.main()

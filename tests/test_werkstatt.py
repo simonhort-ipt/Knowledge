@@ -410,7 +410,8 @@ class Assistent(unittest.TestCase):
             self.assertIn("Netz ist aktuell", aus)
             self.assertIn("340 ms", aus)
             self.assertIn("Notizen fest", aus)
-            self.assertEqual(len((pruef / "korrekturen.jsonl").read_text(encoding="utf-8").splitlines()), 2)
+            merk = [json.loads(z) for z in (pruef / "korrekturen.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(["quellen" in m for m in merk], [True, False, False], aus)     # bestätigt, dann zwei Berichtigungen
             f = {x["frage"]: x for x in alltag()}
             self.assertEqual(set(f), {"Wie viele Millisekunden waren es?", "Wer blockiert das?"}, aus)
             self.assertEqual(f["Wer blockiert das?"]["pflichtfakten"], ["Die Rechtsabteilung"])      # Erfundenes fällt weg

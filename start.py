@@ -416,11 +416,14 @@ und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein 
             self.rueckmeldung(f, e)
 
     def hinweise(self, f):
-        """Frühere Berichtigungen zu ähnlichen Fragen. Sie liegen beim Prüfstand, damit kein Agent sie beim Verbessern abschreibt."""
+        """Frühere Berichtigungen und bestätigte Untersuchungen zu ähnlichen Fragen. Sie liegen beim Prüfstand, damit kein Agent sie beim Verbessern abschreibt."""
         p, w = self.pruef / "korrekturen.jsonl", lambda t: {x for x in re.findall(r"\w{4,}", t.casefold())}
         alle = [json.loads(z) for z in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
         nah = sorted(((len(w(f) & w(k["frage"] + " " + k["richtig"])), n, k) for n, k in enumerate(alle)), reverse=True, key=lambda x: x[:2])
-        return [k for treffer, _, k in nah[:5] if treffer >= 2]
+        falsch = [k for treffer, _, k in nah if treffer >= 2 and "quellen" not in k]
+        # lange Antworten treffen leicht zufällig, darum zählt dort die Frage mit
+        befund = [k for treffer, _, k in nah if "quellen" in k and (treffer >= 4 or treffer >= 2 and w(f) & w(k["frage"]))]
+        return falsch[:5] + befund[:2]
 
     def lernen(self, e):
         """Verbindungen, die beim Antworten gelesen und bestätigt wurden, kennt das Netz ab jetzt."""
@@ -445,6 +448,9 @@ und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein 
             print("Gut. Das merke ich mir nicht als Testfrage, denn morgen kann es in den Daten stehen.")
             return
         richtig, quellen = e["antwort"] if e["gefunden"] else None, e["quellen"] if e["gefunden"] and not e["zitatfehler"] else []
+        if a[0] == "j" and quellen:                        # Ausgangspunkt für die nächste ähnliche Frage
+            with (self.pruef / "korrekturen.jsonl").open("a", encoding="utf-8") as h:
+                h.write(json.dumps({"am": time.strftime("%d.%m.%Y"), "frage": f, "richtig": richtig[:3000], "quellen": quellen[:15]}, ensure_ascii=False) + "\n")
         if a[0] == "n":
             richtig, quellen = frage("Was ist richtig? (leer = überspringen)"), []
             if not richtig:

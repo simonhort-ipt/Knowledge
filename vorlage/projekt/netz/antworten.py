@@ -72,9 +72,13 @@ def beantworte(frage, hinweise=()):
         env.update(NETZ_PROTOKOLL=str(log), PYTHONUTF8="1")
         python = "python" if shutil.which("python") else "python3"
         auftrag = f"Werkzeug: {python} netz/netz.py\nFrage: {frage}"
-        if hinweise:                             # nur im Alltag, nie beim Messen
+        befunde, hinweise_ = [h for h in hinweise if "quellen" in h], [h for h in hinweise if "quellen" not in h]
+        if befunde:                              # beides nur im Alltag, nie beim Messen
+            auftrag += "\n\nFrühere Untersuchungen, die der Nutzer bestätigt hat. Nutz sie als Ausgangspunkt, nicht als Beleg: Öffne die Quellen neu, rechne Zahlen neu " \
+                       "und such, was sich seitdem geändert hat.\n" + "\n".join(f"- {h['am']}, \"{h['frage']}\": {h['richtig']}\n  Quellen: {', '.join(h['quellen'])}" for h in befunde)
+        if hinweise_:
             auftrag += "\n\nDer Nutzer hat früher berichtigt (Angaben des Nutzers, können überholt sein, prüf sie und nenn sie als seine Angabe):\n" \
-                       + "\n".join(f"- {h['am']}: Auf \"{h['frage']}\" ist richtig: {h['richtig']}" for h in hinweise)
+                       + "\n".join(f"- {h['am']}: Auf \"{h['frage']}\" ist richtig: {h['richtig']}" for h in hinweise_)
         antwort, fehler, runden = None, [], 0
         for runden in range(1, cfg.get("beleg_versuche", 2) + 1):
             text = auftrag

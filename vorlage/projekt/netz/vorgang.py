@@ -1,4 +1,4 @@
-"""Was gehört zusammen, auch ohne gemeinsame Nummer? Und was lässt sich berechnen? Befehle: verwandt, vorgang, felder, rechne, merke.
+"""Was gehört zusammen, auch ohne gemeinsame Nummer? Und was lässt sich berechnen? Befehle: verwandt, vorgang, felder, rechne, abgleich, sql, merke.
 
 Drei Sicherheiten: fest (Nummer, Link, Commit), geprüft (von einem Agenten gelesen und bestätigt, steht in gelernt.json),
 ähnlich (gleiche seltene Wörter und Wortfolgen, hier berechnet). Ähnliches ist ein Hinweis, nie ein Beleg.
@@ -11,7 +11,7 @@ import netz
 
 GELERNT = "gelernt.json"
 STARK, MITTEL, SCHWACH = 0.6, 0.3, 0.12                 # gemessen an fremden Daten, siehe ENTSCHEIDUNGEN.md
-WORT = re.compile(r"[^\W_]{3,}")
+WORT = re.compile(r"(?!\d+\b)[^\W_]{3,}")                 # nackte Zahlen kennzeichnen nichts: HAL-512 ist nicht CON-512
 KNOTEN = 40                                              # wer mehr feste Nachbarn hat, ist ein Sammelpunkt und führt überallhin
 
 
@@ -45,7 +45,7 @@ class Vergleich:
         v = {w: (1 + math.log(c)) * self.gewicht(w) for w, c in n.items() if 1 < self.df(w) < grenze and w not in netz.STOPP}
         laenge = math.sqrt(sum(x * x for x in v.values())) or 1
         folge = re.findall(r"[^\W_]+", titel + " . " + text)
-        paare = {(a, b) for a, b in zip(folge, folge[1:]) if len(a) > 2 and len(b) > 2 and a not in netz.STOPP and b not in netz.STOPP}
+        paare = {(a, b) for a, b in zip(folge, folge[1:]) if len(a) > 2 and len(b) > 2 and not (a.isdigit() and b.isdigit()) and a not in netz.STOPP and b not in netz.STOPP}
         self.vek_[e] = {w: x / laenge for w, x in v.items()}, paare
         return self.vek_[e]
 
@@ -224,11 +224,11 @@ def felder(db, a):
                 if len(bsp[z["quelle"], z["art"], k]) < 300:
                     bsp[z["quelle"], z["art"], k][str(w)[:40]] += 1
     for (q, art), n in sorted(gesamt.items()):
-        netz.ausgabe(f"\n{q}, {art}: {n}")
+        netz.ausgabe(f"\n{q}, {art}: {n}   (für sql: {re.sub(chr(92) + 'W+', '_', netz.falte(f'{q}_{art}'))})")
         for (q2, a2, k), c in sorted(menge.items()):
             if (q2, a2) == (q, art):
                 b = bsp[q, art, k]
-                netz.ausgabe(f"  {k} ({c / n:.0%}): " + ", ".join(w for w, _ in b.most_common(4)) + (" ..." if len(b) > 4 else ""))
+                netz.ausgabe(f"  {k}{f' [in sql: {spalte(k)}]' if spalte(k) != k else ''} ({c / n:.0%}): " + ", ".join(w for w, _ in b.most_common(4)) + (" ..." if len(b) > 4 else ""))
     netz.protokoll({"befehl": "felder"})
 
 
@@ -237,7 +237,7 @@ def rechne(db, a):
     if bool(a.wert) == bool(a.von_feld and a.bis_feld):
         raise netz.Fehler("Entweder --wert FELD oder --von-feld A --bis-feld B. Welche Felder es gibt, zeigt: felder")
     wo, p = netz.filter_sql(a)
-    gruppen, alle, fehlt = defaultdict(list), [], 0
+    gruppen, alle, fehlt, arten = defaultdict(list), [], 0, Counter()
     for z in db.execute(f"SELECT s.* FROM satz s WHERE {wo}", p):
         f = {"erstellt": z["erstellt"], "zeit": z["zeit"], **json.loads(z["felder"])}
         if a.wert:
@@ -248,6 +248,7 @@ def rechne(db, a):
         if w is None:
             fehlt += 1
             continue
+        arten[z["art"]] += 1
         t = zeitpunkt(z["erstellt"] or z["sort"])
         g = "" if not a.gruppe else z["sort"][:7] if a.gruppe == "monat" else f"{t.isocalendar()[0]}-W{t.isocalendar()[1]:02}" if a.gruppe == "woche" and t else \
             f"{t.hour:02} Uhr" if a.gruppe == "stunde" and t else z[a.gruppe] if a.gruppe in ("quelle", "art", "projekt", "autor") else f.get(a.gruppe)
@@ -267,6 +268,8 @@ def rechne(db, a):
     zeilen = [f"Gesamt{einheit_}: {kenn([w for w, _ in alle])}"]
     if fehlt:
         zeilen.append(f"Ohne verwertbaren Wert: {fehlt}")
+    if len(arten) > 1:
+        zeilen.append("Achtung, verschiedene Arten: " + ", ".join(f"{k} {n}" for k, n in arten.most_common()) + ". Mit --art eingrenzen.")
     if a.gruppe:
         nach = sorted(gruppen.items(), key=(lambda x: x[0]) if a.gruppe in ("monat", "woche", "stunde") else (lambda x: -sum(x[1])))
         zeilen += [f"{k}: {kenn(w)}" for k, w in nach[-60 if a.gruppe in ("monat", "woche", "stunde") else 0:][:60]]
@@ -275,6 +278,115 @@ def rechne(db, a):
     netz.ausgabe(f"{kennung}\nFilter: {json.dumps(filt, ensure_ascii=False)}\n{text}\nGrößte Werte:"
                  + "".join(f"\n  {r(w)}  {i}" for w, i in sorted(alle, reverse=True)[:6]))
     netz.protokoll({"befehl": "rechne", "id": kennung, "filter": filt, "text": text})
+
+
+def abgleich(db, a):
+    """Je Datensatz der Auswahl das neueste verbundene Gegenstück: Was sagt die Pflege, was sagt der letzte Nachweis?"""
+    wo, p = netz.filter_sql(a)
+    menge = db.execute(f"SELECT s.* FROM satz s WHERE {wo} ORDER BY s.nr", p).fetchall()
+    if not menge:
+        raise netz.Fehler("Die Auswahl ist leer. " + netz.hinweis_null(db, a))
+    wert = lambda z, f: str({"titel": z["titel"], "zeit": z["zeit"], "projekt": z["projekt"], **json.loads(z["felder"])}.get(f) or "(leer)") if f else ""
+    kreuz = defaultdict(list)
+    for z in menge:
+        nah = {x[0] for x in db.execute("SELECT nach FROM kante WHERE von=? AND sicher=1 UNION SELECT von FROM kante WHERE nach=? AND sicher=1", (z["id"], z["id"]))}
+        partner = [q for q in (db.execute("SELECT * FROM satz WHERE id=?", (x,)).fetchone() for x in nah) if q["art"] == a.dazu]
+        partner = [q for q in partner if not a.dazu_filter or all(wert(q, f.split("=", 1)[0]).casefold() == f.split("=", 1)[-1].casefold() for f in a.dazu_filter)]
+        neu = max(partner, key=lambda q: (q["sort"], q["nr"]), default=None)
+        kreuz[wert(z, a.zeige), wert(neu, a.dazu_feld) if neu else f"kein {a.dazu}"].append((z, neu))
+    filt = {k: v for k, v in vars(a).items() if v and k not in ("befehl", "limit")}
+    zeilen = [f"Gesamt: {len(menge)}"] + [f"{a.zeige} {x} | {a.dazu} {y}: {len(l)}" for (x, y), l in sorted(kreuz.items(), key=lambda k: -len(k[1]))]
+    text = "\n".join(zeilen)
+    kennung = "rechnung:" + hashlib.sha256(json.dumps([filt, text], sort_keys=True).encode()).hexdigest()[:10]
+    netz.ausgabe(f"{kennung}\nFilter: {json.dumps(filt, ensure_ascii=False)}\nJe Datensatz zählt das neueste verbundene {a.dazu}.\n{text}")
+    for (x, y), l in sorted(kreuz.items(), key=lambda k: len(k[1])):
+        netz.ausgabe(f"\n{x} | {y}, gezeigt {min(len(l), a.limit)} von {len(l)}:")
+        for z, neu in l[:a.limit]:
+            netz.ausgabe(f"  {z['id']}  {z['titel'][:80]}" + (f"  <- {neu['sort'][:16]} {neu['id']}" if neu else ""))
+    netz.protokoll({"befehl": "rechne", "id": kennung, "filter": filt, "text": text})
+
+
+# ---------- Freie Auswertung ----------
+class Median:
+    def __init__(self):
+        self.w = []
+
+    def step(self, w):
+        if isinstance(w, (int, float)):
+            self.w.append(w)
+
+    def finalize(self):
+        return statistics.median(self.w) if self.w else None
+
+
+WORTE = set("all and as by case check commit create default delete desc distinct drop else end exists from group having if in index insert into is join key left limit "
+            "not null on or order primary references row select set table then to transaction union unique update using values when where with".split())
+
+
+def spalte(feld):
+    """Name eines Feldes als Spalte. Wörter, die SQL selbst benutzt, bekommen einen Unterstrich: commit_."""
+    s = re.sub(r"\W+", "_", netz.falte(feld)).strip("_") or "feld"
+    return s + "_" if s in WORTE or s[0].isdigit() else s
+
+
+def tabellen(db):
+    """Je Quelle und Art eine Tabelle mit allen Feldern als Spalten, etwa jenkins_build oder jira_ticket. Gibt {Name: Spalten} zurück."""
+    felder_, aus = defaultdict(dict), {}
+    for z in db.execute("SELECT DISTINCT s.quelle q, s.art a, j.key k FROM satz s, json_each(s.felder) j WHERE s.quelle NOT IN ('person','thema')"):
+        felder_[z["q"], z["a"]][z["k"]] = 1
+    for z in db.execute("SELECT DISTINCT quelle q, art a FROM satz WHERE quelle NOT IN ('person','thema')"):
+        felder_[z["q"], z["a"]]
+    fest = ("id", "titel", "text", "erstellt", "zeit", "autor", "projekt", "eltern", "einheit")
+    text = lambda s: "'" + s.replace("'", "''") + "'"
+    for (q, art), namen in felder_.items():
+        name, spalten = re.sub(r"\W+", "_", netz.falte(f"{q}_{art}")), {}
+        for k in namen:
+            s = spalte(k)
+            while s in spalten or s in fest:
+                s += "_"
+            spalten[s] = k
+        db.execute(f'CREATE TEMP VIEW IF NOT EXISTS "{name}" AS SELECT {", ".join(fest)}' + "".join(
+            f", json_extract(felder, {text('$.' + json.dumps(k, ensure_ascii=False))}) AS \"{s}\"" for s, k in spalten.items())
+            + f" FROM satz WHERE quelle={text(q)} AND art={text(art)}")
+        aus[name] = [*fest, *spalten]
+    # ohne Richtung: jede feste Verbindung steht in beide Richtungen, gelernte sind dabei
+    db.execute("CREATE TEMP TABLE IF NOT EXISTS gelernt(a TEXT, b TEXT, grund TEXT)")
+    if not db.execute("SELECT 1 FROM temp.gelernt LIMIT 1").fetchone():
+        db.executemany("INSERT INTO temp.gelernt VALUES(?,?,?)", [(a, b, g) for a, l in urteile(db).items() for b, (ja, g, _) in l.items() if ja])
+    db.execute("CREATE TEMP VIEW IF NOT EXISTS verbunden AS SELECT von AS a, nach AS b, art, basis FROM kante WHERE sicher=1 AND nach NOT LIKE 'person:%' "
+               "UNION ALL SELECT nach, von, art, basis FROM kante WHERE sicher=1 AND nach NOT LIKE 'person:%' UNION ALL SELECT a, b, 'geprüft', grund FROM temp.gelernt")
+    return aus
+
+
+def sql(db, a):
+    """Freie, nur lesende Auswertung in SQL über die Tabellen des Netzes."""
+    namen = tabellen(db)
+    minuten = lambda v, b: (lambda x, y: (y - x).total_seconds() / 60 if x and y else None)(zeitpunkt(v), zeitpunkt(b))
+    db.create_function("minuten", 2, minuten, deterministic=True)
+    db.create_aggregate("median", 1, Median)
+    import sqlite3
+    import time
+    erlaubt = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, 33}      # 33: WITH RECURSIVE
+    db.set_authorizer(lambda was, *r: sqlite3.SQLITE_OK if was in erlaubt else sqlite3.SQLITE_DENY)
+    ende = time.time() + 60
+    db.set_progress_handler(lambda: time.time() > ende, 100000)
+    try:
+        c = db.execute(a.abfrage)
+        zeilen = c.fetchmany(a.limit + 1)
+    except sqlite3.Error as e:
+        if "interrupted" in str(e):
+            raise netz.Fehler("Dauert länger als eine Minute. Rechne in kleineren Schritten oder verbinde über id statt über Textvergleiche.")
+        raise netz.Fehler(f"{e}. Tabellen: {', '.join(sorted(namen))}, dazu verbunden(a, b, art, basis). Spalten zeigt: felder")
+    finally:
+        db.set_authorizer(None)
+        db.set_progress_handler(None, 0)
+    if c.description is None:
+        raise netz.Fehler("Nur SELECT ist möglich.")
+    form = lambda w: "" if w is None else f"{w:.2f}".rstrip("0").rstrip(".") if isinstance(w, float) else re.sub(r"\s+", " ", str(w))[:a.breite]
+    text = "\n".join([" | ".join(d[0] for d in c.description)] + [" | ".join(map(form, z)) for z in zeilen[:a.limit]])[:24000]
+    kennung = "rechnung:" + hashlib.sha256((a.abfrage + text).encode()).hexdigest()[:10]
+    netz.ausgabe(f"{kennung}\n{text}" + (f"\n... mehr als {a.limit} Zeilen, mit --limit mehr" if len(zeilen) > a.limit else f"\n({len(zeilen)} Zeilen)"))
+    netz.protokoll({"befehl": "rechne", "id": kennung, "filter": {"sql": a.abfrage}, "text": text})
 
 
 # ---------- Lernen ----------
