@@ -18,6 +18,9 @@ Steckt eine Antwort in den Daten, soll das System sie verlässlich finden und be
 | Ein Auftrag je Runde, Zurücknehmen per `git revert` | Sonst weiß man nicht, was geholfen hat |
 | Austausch über Dateien, Nachrichten nur als Anstoß | Übersteht Abstürze, und du kannst mitlesen |
 | Themen brauchen zwei wörtliche Belege aus verschiedenen Stellen | Der Entdecker soll nichts erfinden |
+| Ähnlichkeit wird beim Fragen berechnet, nicht beim Bauen | Immer aktuell, keine Bauzeit, und jede Verbindung nennt die Wörter, an denen sie liegt |
+| Bestätigte Verbindungen stehen in `netz/gelernt.json`, gelernt wird nur, was beide Male geöffnet wurde, nie aus einer als falsch bewerteten Antwort | Das Netz wird mit jeder Frage dichter, ohne Vermutungen festzuschreiben |
+| Berichtigungen des Nutzers liegen beim Prüfstand und gelten nur im Alltag | Sonst stünde die Lösung einer Testfrage im Netz |
 | Vermutete Verbindungen helfen beim Suchen, zählen nie als Beleg | Falsche Verbindungen verschlechtern Antworten |
 | Erlaubnisliste je Rolle statt Verbotsliste | Die Verbotsliste ließ sich über die Shell umgehen |
 | Vor dem Messen wird geprüft, ob der Wächter wirklich lief | Vorgaben einer Firma können Hooks abschalten, ohne dass man es merkt |
@@ -67,6 +70,7 @@ Alles mit **künstlichen Daten**. Auf echten Daten kann es deutlich anders ausse
   - Suche allein, 243 beim Ändern nicht angesehene Fragen: richtiges Dokument unter den ersten 5 Treffern 50 % vorher, 68 % jetzt, unter den ersten 12 59 % und 75 %. Ursache: Zerlegte Wörter zählten so viel wie wörtlich genannte („stack“ fand „haystack“), seltene Wörter so viel wie häufige. Beim Ändern der Suche deshalb immer auch an fremden Daten messen.
   - Ganze Antworten, 16 schwere Fragen, je einmal, blind: mit Netz 93 % der Fakten, Claude direkt auf den Rohdaten 88 %. Der Unterschied hängt an einer einzigen Frage und beweist nichts. Tokens je Antwort rund 35.000 und 38.000.
   - Offen: Die Suche braucht bei ganzen Sätzen auf diesen langen Texten 4 bis 5 Sekunden.
+- **Verbinden ohne Nummer:** In 58 fremden Gruppen (Tickets, Chats, PRs, Seiten zum selben Vorhaben) kannte das Netz nur 8 bis 11 % der Verbindungen, fast nur über Ticketnummern. Mit `verwandt` und `vorgang` sind es 72 % (29 Gruppen, die beim Bauen nicht angesehen wurden). Alle früheren Vergleiche „Netz gegen Rohdaten“ liefen also praktisch ohne Verbindungen. Ab Wert 0,6 gilt eine Stelle als stark ähnlich. Alle 16 Treffer dieser Stufe, die nicht in der Musterliste standen, betrafen dem Titel nach dieselbe Sache.
 - **Schwankung:** Dieselbe Frage kann einmal richtig und einmal falsch beantwortet werden. Unterschiede von ein oder zwei Fragen sind kein Fortschritt.
 - **Verbrauch:** rund 40.000 Tokens je Antwort, 200.000 bis 230.000 je Auftrag eines Agenten.
 - **Generalprobe:** Ein Helfer nur mit Download und Anleitung kam bis zur Probefrage (die hier an der fehlenden Anmeldung scheitern musste). Neun Stolperstellen gefunden und behoben, darunter: Neue Exporte wurden still übersehen.

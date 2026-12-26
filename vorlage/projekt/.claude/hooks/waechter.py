@@ -20,10 +20,10 @@ ERLAUBT = {  # Wer darf wohin schreiben (relativ zum Projekt; {p} = Prüfstand)
     "einrichter": ["netz/adapter/", "team.json", "{p}/rohbestand.py", "{p}/altes_system.py"],
     "aufbereiter": ["{p}/alle.jsonl"],
 }
-BAUER_TABU = ["netz/themen.json", "wissen/", ".claude/", ".vscode/", ".git/", "team.json"]
+BAUER_TABU = ["netz/themen.json", "netz/gelernt.json", "wissen/", ".claude/", ".vscode/", ".git/", "team.json"]
 SHELL_VERBOTEN = [r"\bgit\s+push\b", r"\bgit\s+reset\s+--hard\b", r"\bgit\s+clean\b", r"\bgit\s+checkout\s+--\s"]
 # Shell: Unterbefehle von netz.py je Rolle, dazu Git, Tests und einfache Lesebefehle
-FRAGEN_AN_NETZ = {"suche", "zaehle", "oeffne", "verbinde", "themen", "thema"}
+FRAGEN_AN_NETZ = {"suche", "zaehle", "oeffne", "verbinde", "themen", "thema", "verwandt", "vorgang", "felder", "rechne"}
 NETZ = {
     "antworter": FRAGEN_AN_NETZ,
     "pruefer": {"zustand", "ids", "stichprobe"},

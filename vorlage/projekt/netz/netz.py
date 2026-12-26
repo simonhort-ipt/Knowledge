@@ -431,7 +431,7 @@ def _baue(db, cfg):
     # Wortschatz der Daten: damit die Suche zusammengesetzte Wörter zerlegen und umgekehrt finden kann
     db.executescript("CREATE VIRTUAL TABLE temp.v USING fts5vocab(main, fts, row); CREATE TABLE wort(w TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID;"
                      "INSERT INTO wort SELECT term, doc FROM temp.v WHERE length(term) BETWEEN 4 AND 60 AND term GLOB '[a-zäöüß]*' AND term NOT GLOB '*[0-9]*'; DROP TABLE temp.v;")
-    db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern, sort);")
+    db.executescript("CREATE INDEX k1 ON kante(von); CREATE INDEX k2 ON kante(nach); CREATE INDEX s1 ON satz(eltern, sort); CREATE INDEX s2 ON satz(einheit);")
     db.executemany("INSERT INTO info VALUES(?,?)", [("gebaut", datetime.now().isoformat(timespec="minutes")),
                                                     ("mehrdeutige_personen", str(len(mehrdeutig)))])
     return {"Datensätze": len(saetze), "Personen": len(anzeige), "Themen": len(themen), "Verbindungen": sum(v[1] for v in kanten.values()),
@@ -1071,7 +1071,7 @@ def pruefe_antwort(antwort, protokollpfad):
     for e in log:
         for x, v, b in e.get("gelesen", []):
             gelesen[x].append((v, b))
-        if e["befehl"] == "zaehle":
+        if e["befehl"] in ("zaehle", "rechne"):
             zaehlungen[e["id"]] = e["text"]
     fehler, belege = [], antwort.get("belege") or []
     if antwort.get("gefunden") and not belege:
@@ -1080,7 +1080,7 @@ def pruefe_antwort(antwort, protokollpfad):
         i, z = str(b.get("id", "")), eng(b.get("zitat", ""))
         if i in zaehlungen:
             if not re.search(r"(?<!\d)" + re.escape(z) + r"(?!\d)", eng(zaehlungen[i])) or not z:
-                fehler.append(f"{i}: Zahl steht nicht im Ergebnis der Zählung")
+                fehler.append(f"{i}: Zahl steht nicht im Ergebnis der Zählung oder Rechnung")
             continue
         if i.startswith(("thema:", "person:")):
             fehler.append(f"{i}: ist nur ein Wegweiser, kein Beleg")
@@ -1107,7 +1107,7 @@ def pruefe_antwort(antwort, protokollpfad):
                 bis = max(bis, e) if v <= bis else bis
             if x not in gelesen or bis < n:
                 fehler.append(f"{x}: als vollständig geprüft angegeben, aber nicht ganz gelesen")
-    if not antwort.get("gefunden") and sum(e["befehl"] in ("suche", "zaehle", "thema") for e in log) < 2:
+    if not antwort.get("gefunden") and sum(e["befehl"] in ("suche", "zaehle", "thema", "verwandt", "vorgang", "rechne") for e in log) < 2:
         fehler.append("Nicht gefunden behauptet, aber weniger als zwei Suchen ausgeführt")
     return fehler
 
@@ -1119,13 +1119,16 @@ def main():
     sub = p.add_subparsers(dest="befehl", required=True)
     for n in ("baue", "frisch", "zustand", "themen"):
         sub.add_parser(n)
-    for n in ("suche", "zaehle"):
+    for n in ("suche", "zaehle", "rechne"):
         s = sub.add_parser(n)
         if n == "suche":
             s.add_argument("anfrage")
             s.add_argument("--stand", action="store_true")
         else:
             s.add_argument("--gruppe")
+        if n == "rechne":
+            for f in ("wert", "von-feld", "bis-feld"):
+                s.add_argument("--" + f)
         for f in ("quelle", "art", "projekt", "autor", "von", "bis", "text"):
             s.add_argument("--" + f)
         for f in ("angelegt-von", "angelegt-bis"):
@@ -1139,6 +1142,17 @@ def main():
     s.add_argument("--umfeld", type=int, default=0)
     s.add_argument("--ab", type=int, default=0)
     sub.add_parser("kennung").add_argument("id")
+    s = sub.add_parser("verwandt")
+    s.add_argument("id")
+    s.add_argument("--quelle")
+    s.add_argument("--je-quelle", type=int, default=5)
+    s.add_argument("--limit", type=int, default=20)
+    s = sub.add_parser("vorgang")
+    s.add_argument("id", nargs="+")
+    s.add_argument("--tiefe", type=int, default=2, choices=(1, 2, 3))
+    s.add_argument("--limit", type=int, default=40)
+    sub.add_parser("felder").add_argument("--quelle")
+    sub.add_parser("merke")
     s = sub.add_parser("verbinde")
     s.add_argument("id")
     s.add_argument("--tiefe", type=int, default=1, choices=(1, 2, 3))
@@ -1175,6 +1189,9 @@ def main():
             for z in zeilen:
                 print(z["id"] + ("\t" + z["ort"] if a.ort else ""))
             return
+        if a.befehl in ("verwandt", "vorgang", "felder", "rechne", "merke"):
+            import vorgang
+            return getattr(vorgang, a.befehl)(db, a)
         globals()[a.befehl](db, a)
     except (Fehler, ValueError) as e:
         stelle = ""

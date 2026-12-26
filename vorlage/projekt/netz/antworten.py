@@ -8,7 +8,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import netz
+import netz, vorgang
 
 STANDARD = ["claude", "-p", "--agent", "antworter", "--model", "sonnet", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config",
             "--allowedTools", "Bash(python netz/netz.py *)", "Bash(python3 netz/netz.py *)", "PowerShell(python netz/netz.py *)"]
@@ -58,7 +58,7 @@ def rufe(befehl, text, env, cfg, cwd):
         return None, kosten, tokens
 
 
-def beantworte(frage):
+def beantworte(frage, hinweise=()):
     cfg, start, kosten = netz.config(), time.time(), 0.0
     tokens = 0
     still = os.environ.get("WISSEN_KEIN_PROTOKOLL") == "1"
@@ -72,6 +72,9 @@ def beantworte(frage):
         env.update(NETZ_PROTOKOLL=str(log), PYTHONUTF8="1")
         python = "python" if shutil.which("python") else "python3"
         auftrag = f"Werkzeug: {python} netz/netz.py\nFrage: {frage}"
+        if hinweise:                             # nur im Alltag, nie beim Messen
+            auftrag += "\n\nDer Nutzer hat früher berichtigt (Angaben des Nutzers, können überholt sein, prüf sie und nenn sie als seine Angabe):\n" \
+                       + "\n".join(f"- {h['am']}: Auf \"{h['frage']}\" ist richtig: {h['richtig']}" for h in hinweise)
         antwort, fehler, runden = None, [], 0
         for runden in range(1, cfg.get("beleg_versuche", 2) + 1):
             text = auftrag
@@ -103,10 +106,11 @@ def beantworte(frage):
         geoeffnet = list(dict.fromkeys(x for e in eintraege for x, von, bis in e.get("gelesen", []) if bis > von))[:400]
     if antwort is None:
         sys.exit("Keine verwertbare Antwort: " + "; ".join(fehler))
+    gelernt = vorgang.pruefe_verbindungen(netz.oeffne_db(), antwort.get("verbindungen"), geoeffnet)
     schlecht = {f.split(": ")[0] for f in fehler}
     quellen = [b["id"] for b in antwort.get("belege") or [] if b.get("id") and b["id"] not in schlecht]
     return {"antwort": antwort["antwort"], "gefunden": antwort["gefunden"], "quellen": list(dict.fromkeys(quellen)),
-            "belege": antwort.get("belege") or [], "zitatfehler": fehler, "gesehen": gesehen, "geoeffnet": geoeffnet, "aufrufe": len(eintraege), "modellrunden": runden,
+            "belege": antwort.get("belege") or [], "verbindungen": gelernt, "zitatfehler": fehler, "gesehen": gesehen, "geoeffnet": geoeffnet, "aufrufe": len(eintraege), "modellrunden": runden,
             "sekunden": round(time.time() - start, 1), "kosten": round(kosten, 4), "tokens": tokens,
             "suchen": [e["anfrage"] + e.get("filter", "") for e in eintraege if e["befehl"] == "suche"]}
 
@@ -122,7 +126,8 @@ def main():
         print("\nBelegprüfung: " + ("alle Zitate gefunden und gelesen. Ob jede Aussage daraus folgt, bitte selbst prüfen."
                                     if not e["zitatfehler"] else "BEANSTANDET\n- " + "\n- ".join(e["zitatfehler"])))
     else:
-        print(json.dumps(beantworte(json.load(sys.stdin)["frage"]), ensure_ascii=False))
+        d = json.load(sys.stdin)
+        print(json.dumps(beantworte(d["frage"], d.get("hinweise") or ()), ensure_ascii=False))
 
 
 if __name__ == "__main__":

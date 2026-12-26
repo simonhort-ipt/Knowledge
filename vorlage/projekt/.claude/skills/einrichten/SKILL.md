@@ -19,6 +19,7 @@ Rohdaten und altes Repo sind nur lesbar. An `rohdaten`, `freigabe` und `gesperrt
        yield from lies_confluence(ordner, "confluence")
    ```
    `"confluence"` ist der Kurzname der Quelle. Falsch erkannte Felder korrigierst du mit `felder={...}`. Prüf Seiten mit möglichem Textverlust und Kommentare ohne Seite einzeln und erklär dem Nutzer, was du gefunden hast. Das Zählskript zählt hier nur Seiten (`quelle:ID`) und Kommentare (`quelle:kommentar/ID`).
+   **Womit gerechnet wird, gehört als einzelnes Feld in `felder`**, mit ISO-Zeit oder reiner Zahl: Bei Builds Job, Nummer, Branch, Agent, Ergebnis, Eingang in die Warteschlange, Start, Ende, Wartezeit und Dauer in Minuten. Jede Stufe eines Builds ist ein eigenes Unterteil (`art: "stufe"`, `eltern`: der Build) mit Name und Dauer, jedes Testergebnis ebenso (`art: "testergebnis"`, mit Testname und Ergebnis). Bei Testfällen Release, Status, Verfahren, letzter Lauf und letztes Ergebnis, jeder Testlauf ein Unterteil. Bei Tickets Statuswechsel und Sprintwechsel mit Datum. Commit, Branch und PR eines Builds zusätzlich als `verbindungen`.
    **Andere lange Texte** wie Notizen: `from zerlegen import zerlege`.
    **Neue Exporte** legt der Nutzer später als weitere Dateien oder Unterordner in denselben Quellordner. Lies deshalb immer rekursiv (`ordner.rglob`) und nie feste Dateinamen, auch im Zählskript. `baue` meldet Dateien, die kein Adapter öffnet: Erklär jede davon.
    Mehrere Snapshots derselben Quelle: alle lesen, je ID den neuesten Stand nehmen, nichts verlieren, was in neueren Snapshots fehlt.

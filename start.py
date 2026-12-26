@@ -399,8 +399,8 @@ und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein 
             f = frage("\nDeine Frage (leer = Schluss)")
             if not f:
                 return
-            print("Ich suche, das dauert meist ein bis zwei Minuten ...")
-            r = subprocess.run([sys.executable, "netz/antworten.py"], cwd=self.ziel, input=json.dumps({"frage": f}), capture_output=True, encoding="utf-8",
+            print("Ich untersuche das. Einfache Fragen dauern ein bis zwei Minuten, große bis zu zehn ...")
+            r = subprocess.run([sys.executable, "netz/antworten.py"], cwd=self.ziel, input=json.dumps({"frage": f, "hinweise": self.hinweise(f)}), capture_output=True, encoding="utf-8",
                                errors="replace", env={**os.environ, "PYTHONUTF8": "1", "WISSEN_KEIN_PROTOKOLL": "1"})
             if r.returncode:
                 print("Das hat nicht geklappt. " + kurz(r.stderr.strip())[-400:])
@@ -415,10 +415,30 @@ und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein 
                 print("\nVorsicht: Nicht jeder Beleg hält der Prüfung stand. " + "; ".join(e["zitatfehler"])[:400])
             self.rueckmeldung(f, e)
 
+    def hinweise(self, f):
+        """Frühere Berichtigungen zu ähnlichen Fragen. Sie liegen beim Prüfstand, damit kein Agent sie beim Verbessern abschreibt."""
+        p, w = self.pruef / "korrekturen.jsonl", lambda t: {x for x in re.findall(r"\w{4,}", t.casefold())}
+        alle = [json.loads(z) for z in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+        nah = sorted(((len(w(f) & w(k["frage"] + " " + k["richtig"])), n, k) for n, k in enumerate(alle)), reverse=True, key=lambda x: x[:2])
+        return [k for treffer, _, k in nah[:5] if treffer >= 2]
+
+    def lernen(self, e):
+        """Verbindungen, die beim Antworten gelesen und bestätigt wurden, kennt das Netz ab jetzt."""
+        if not e.get("verbindungen"):
+            return
+        r = subprocess.run([sys.executable, "netz/netz.py", "merke"], cwd=self.ziel, input=json.dumps(e["verbindungen"]), capture_output=True, encoding="utf-8",
+                           errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+        if r.returncode == 0:
+            print(r.stdout.strip())
+            self.lauf("git", "add", "netz/gelernt.json")
+            self.lauf("git", "commit", "-qm", "Verbindungen gelernt", "--", "netz/gelernt.json")
+
     def rueckmeldung(self, f, e):
         a = ""
         while a not in ("j", "ja", "n", "nein", "leer"):
             a = frage("\nStimmt das? (j/n, leer = weiß nicht)", "leer").casefold()
+        if a[0] != "n":                                    # aus einer falschen Antwort wird nichts gelernt
+            self.lernen(e)
         if a == "leer":
             return
         if a[0] == "j" and not e["gefunden"]:
@@ -429,9 +449,11 @@ und führt eine Runde durch. Danach fragt er dich, wie es weitergeht. Fragt ein 
             richtig, quellen = frage("Was ist richtig? (leer = überspringen)"), []
             if not richtig:
                 return
+            with (self.pruef / "korrekturen.jsonl").open("a", encoding="utf-8") as h:
+                h.write(json.dumps({"am": time.strftime("%d.%m.%Y"), "frage": f, "richtig": richtig}, ensure_ascii=False) + "\n")
             ort = frage("Wo steht das? Ticket, Link oder Kennung (leer = weiß nicht, nirgends = steht in keiner Quelle)").strip()
             if ort.casefold() == "nirgends":
-                print("Dann kann es niemand finden. Halt es in deinen Notizen fest, mit den neuen Daten kennt es auch das Netz.")
+                print("Ich merke mir deine Angabe für ähnliche Fragen. Halt es am besten auch in deinen Notizen fest, dann wird es ein echter Beleg.")
                 return
             if ort:
                 ok, t = self.python("netz/netz.py", "kennung", ort)
