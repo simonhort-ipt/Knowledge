@@ -2,6 +2,8 @@
 
 Dies ist das **Werkzeug**, nicht das Projekt mit den Daten. `start.py` legt das Projekt in einem eigenen Ordner an. Der Nutzer entwickelt das Werkzeug nicht selbst. Sprich Deutsch, kurz und ohne Fachbegriffe, und führe ihn Schritt für Schritt.
 
+**Vor jedem neuen Ansatz `HISTORY.md` lesen.** Der nächste Ansatz steht in `ENTWURF.md`.
+
 ## Wobei du hier hilfst
 - Einrichtung und Fehler: `diagnose.txt` lesen, falls vorhanden, sonst `python diagnose.py PROJEKTORDNER` ausführen. Der Nutzer bedient alles über `start.cmd` oder `python start.py`: Nenn ihm den Menüpunkt, nicht den Befehl.
 - Liegt ein Problem am Werkzeug, behebe es hier und nicht mit einer Anleitung. `HILFE.md` gibt es bewusst nicht.
