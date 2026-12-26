@@ -1,5 +1,5 @@
 """Gleiches erkennen ohne gemeinsame Nummer, rechnen, lernen."""
-import contextlib, io, json, os, sys, tempfile, unittest
+import contextlib, io, json, os, sys, tempfile, unittest, warnings
 from pathlib import Path
 from unittest import mock
 
@@ -55,6 +55,7 @@ class Vorgang(unittest.TestCase):
     @classmethod
     def ruf(cls, *a, ein=""):
         aus = Ausgabe()
+        warnings.simplefilter("ignore", ResourceWarning)     # offene Datenbanken melden sich sonst mitten in der Ausgabe
         with mock.patch.object(sys, "argv", ["netz.py", *a]), mock.patch.object(sys, "stdin", io.StringIO(ein)), contextlib.redirect_stdout(aus), \
                 contextlib.redirect_stderr(aus):
             try:

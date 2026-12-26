@@ -373,12 +373,12 @@ def sql(db, a):
     try:
         c = db.execute(a.abfrage)
         zeilen = c.fetchmany(a.limit + 1)
-    except sqlite3.Error as e:
+    except (sqlite3.Error, sqlite3.Warning) as e:             # Warning: zwei Befehle auf einmal unter Python 3.10
         if "interrupted" in str(e):
             raise netz.Fehler("Dauert länger als eine Minute. Rechne in kleineren Schritten oder verbinde über id statt über Textvergleiche.")
         raise netz.Fehler(f"{e}. Tabellen: {', '.join(sorted(namen))}, dazu verbunden(a, b, art, basis). Spalten zeigt: felder")
     finally:
-        db.set_authorizer(None)
+        db.set_authorizer(lambda *r: sqlite3.SQLITE_OK)       # None versteht erst Python 3.11
         db.set_progress_handler(None, 0)
     if c.description is None:
         raise netz.Fehler("Nur SELECT ist möglich.")
